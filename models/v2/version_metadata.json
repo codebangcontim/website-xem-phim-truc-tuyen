@@ -1,0 +1,40 @@
+{
+  "version": "v2",
+  "trained_at": "2026-12-13T19:11:29+07:00",
+  "author": "Trần Lê Quang Hữu (N23DCCN024)",
+  "data_range": {
+    "train_waves": "Đợt 1..2",
+    "eval_wave": "Đợt 3",
+    "num_train_ratings": 40577,
+    "date_span": "1996-03-29 -> 2018-09-17"
+  },
+  "library_versions": {
+    "python": "3.13.5",
+    "numpy": "2.5.5",
+    "pandas": "3.1.2",
+    "scipy": "1.18.1",
+    "scikit_learn": "1.10.0",
+    "lightgbm": "4.7.0"
+  },
+  "feature_cols": [
+    "content_score",
+    "collab_score",
+    "genre_match",
+    "user_genre_affinity",
+    "popularity_score",
+    "rating_score",
+    "recency_feature",
+    "duration_match"
+  ],
+  "metrics": {
+    "NDCG@10": 0.1366,
+    "NDCG@10_prev_model_same_wave": 0.0838,
+    "NDCG@10_fixed_wave5": 0.0779,
+    "Recall@10": 0.1158,
+    "Precision@10": 0.1,
+    "HR@10": 0.5311,
+    "Coverage_pure": 0.0333,
+    "Coverage_with_exploration": 0.0907
+  },
+  "notes": "Huấn luyện tích luỹ Đợt 1..2, đối sánh trên Đợt 3."
+}

@@ -1,0 +1,213 @@
+{
+  "active_version": "v4",
+  "versions": {
+    "v1": {
+      "version": "v1",
+      "trained_at": "2026-12-13T19:11:16+07:00",
+      "author": "Trần Lê Quang Hữu (N23DCCN024)",
+      "data_range": {
+        "train_waves": "Đợt 1",
+        "eval_wave": "Đợt 2",
+        "num_train_ratings": 20417,
+        "date_span": "1996-03-29 -> 2018-09-17"
+      },
+      "library_versions": {
+        "python": "3.13.5",
+        "numpy": "2.5.5",
+        "pandas": "3.1.2",
+        "scipy": "1.18.1",
+        "scikit_learn": "1.10.0",
+        "lightgbm": "4.7.0"
+      },
+      "feature_cols": [
+        "content_score",
+        "collab_score",
+        "genre_match",
+        "user_genre_affinity",
+        "popularity_score",
+        "rating_score",
+        "recency_feature",
+        "duration_match"
+      ],
+      "metrics": {
+        "NDCG@10": 0.148,
+        "NDCG@10_prev_model_same_wave": null,
+        "NDCG@10_fixed_wave5": 0.0675,
+        "Recall@10": 0.1175,
+        "Precision@10": 0.1092,
+        "HR@10": 0.5793,
+        "Coverage_pure": 0.0287,
+        "Coverage_with_exploration": 0.0862
+      },
+      "notes": "Huấn luyện tích luỹ Đợt 1..1, đối sánh trên Đợt 2.",
+      "smoke_test_ok": true,
+      "smoke_test_message": "Smoke test thành công.",
+      "gate_passed": true
+    },
+    "v2": {
+      "version": "v2",
+      "trained_at": "2026-12-13T19:11:29+07:00",
+      "author": "Trần Lê Quang Hữu (N23DCCN024)",
+      "data_range": {
+        "train_waves": "Đợt 1..2",
+        "eval_wave": "Đợt 3",
+        "num_train_ratings": 40577,
+        "date_span": "1996-03-29 -> 2018-09-17"
+      },
+      "library_versions": {
+        "python": "3.13.5",
+        "numpy": "2.5.5",
+        "pandas": "3.1.2",
+        "scipy": "1.18.1",
+        "scikit_learn": "1.10.0",
+        "lightgbm": "4.7.0"
+      },
+      "feature_cols": [
+        "content_score",
+        "collab_score",
+        "genre_match",
+        "user_genre_affinity",
+        "popularity_score",
+        "rating_score",
+        "recency_feature",
+        "duration_match"
+      ],
+      "metrics": {
+        "NDCG@10": 0.1366,
+        "NDCG@10_prev_model_same_wave": 0.0838,
+        "NDCG@10_fixed_wave5": 0.0779,
+        "Recall@10": 0.1158,
+        "Precision@10": 0.1,
+        "HR@10": 0.5311,
+        "Coverage_pure": 0.0333,
+        "Coverage_with_exploration": 0.0907
+      },
+      "notes": "Huấn luyện tích luỹ Đợt 1..2, đối sánh trên Đợt 3.",
+      "smoke_test_ok": true,
+      "smoke_test_message": "Smoke test thành công.",
+      "gate_passed": true
+    },
+    "v3": {
+      "version": "v3",
+      "trained_at": "2026-12-13T19:11:42+07:00",
+      "author": "Trần Lê Quang Hữu (N23DCCN024)",
+      "data_range": {
+        "train_waves": "Đợt 1..3",
+        "eval_wave": "Đợt 4",
+        "num_train_ratings": 60726,
+        "date_span": "1996-03-29 -> 2018-09-17"
+      },
+      "library_versions": {
+        "python": "3.13.5",
+        "numpy": "2.5.5",
+        "pandas": "3.1.2",
+        "scipy": "1.18.1",
+        "scikit_learn": "1.10.0",
+        "lightgbm": "4.7.0"
+      },
+      "feature_cols": [
+        "content_score",
+        "collab_score",
+        "genre_match",
+        "user_genre_affinity",
+        "popularity_score",
+        "rating_score",
+        "recency_feature",
+        "duration_match"
+      ],
+      "metrics": {
+        "NDCG@10": 0.1326,
+        "NDCG@10_prev_model_same_wave": 0.0987,
+        "NDCG@10_fixed_wave5": 0.0953,
+        "Recall@10": 0.1024,
+        "Precision@10": 0.098,
+        "HR@10": 0.5142,
+        "Coverage_pure": 0.045,
+        "Coverage_with_exploration": 0.1008
+      },
+      "notes": "Huấn luyện tích luỹ Đợt 1..3, đối sánh trên Đợt 4.",
+      "smoke_test_ok": true,
+      "smoke_test_message": "Smoke test thành công.",
+      "gate_passed": true
+    },
+    "v4": {
+      "version": "v4",
+      "trained_at": "2026-12-13T19:11:54+07:00",
+      "author": "Trần Lê Quang Hữu (N23DCCN024)",
+      "data_range": {
+        "train_waves": "Đợt 1..4",
+        "eval_wave": "Đợt 5",
+        "num_train_ratings": 80886,
+        "date_span": "1996-03-29 -> 2018-09-17"
+      },
+      "library_versions": {
+        "python": "3.13.5",
+        "numpy": "2.5.5",
+        "pandas": "3.1.2",
+        "scipy": "1.18.1",
+        "scikit_learn": "1.10.0",
+        "lightgbm": "4.7.0"
+      },
+      "feature_cols": [
+        "content_score",
+        "collab_score",
+        "genre_match",
+        "user_genre_affinity",
+        "popularity_score",
+        "rating_score",
+        "recency_feature",
+        "duration_match"
+      ],
+      "metrics": {
+        "NDCG@10": 0.1035,
+        "NDCG@10_prev_model_same_wave": 0.0953,
+        "NDCG@10_fixed_wave5": 0.1035,
+        "Recall@10": 0.0857,
+        "Precision@10": 0.0809,
+        "HR@10": 0.4501,
+        "Coverage_pure": 0.0469,
+        "Coverage_with_exploration": 0.1021
+      },
+      "notes": "Huấn luyện tích luỹ Đợt 1..4, đối sánh trên Đợt 5.",
+      "smoke_test_ok": true,
+      "smoke_test_message": "Smoke test thành công.",
+      "gate_passed": true
+    },
+    "v5_noisy_candidate": {
+      "version": "v5_noisy_candidate",
+      "trained_at": "2026-12-13T19:11:56+07:00",
+      "author": "Trần Lê Quang Hữu (N23DCCN024)",
+      "data_range": {
+        "train_waves": "Mô phỏng dữ liệu nhiễu spam",
+        "eval_wave": "Đợt 5"
+      },
+      "library_versions": {
+        "python": "3.13.5",
+        "numpy": "2.5.5",
+        "pandas": "3.1.2",
+        "scipy": "1.18.1",
+        "scikit_learn": "1.10.0",
+        "lightgbm": "4.7.0"
+      },
+      "feature_cols": [
+        "content_score",
+        "collab_score",
+        "genre_match",
+        "user_genre_affinity",
+        "popularity_score",
+        "rating_score",
+        "recency_feature",
+        "duration_match"
+      ],
+      "metrics": {
+        "NDCG@10": 0.0018,
+        "Recall@10": 0.0044,
+        "Coverage_pure": 0.1258
+      },
+      "notes": "Kiểm thử Cổng đánh giá tự động chặn mô hình bị suy giảm chất lượng.",
+      "smoke_test_ok": true,
+      "smoke_test_message": "Smoke test thành công.",
+      "gate_passed": false
+    }
+  }
+}
