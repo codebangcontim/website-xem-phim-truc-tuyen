@@ -3,7 +3,7 @@
 - **Họ và tên:** Trần Lê Quang Hữu
 - **MSSV:** `N23DCCN024`
 - **Vai trò:** Thành viên C – Chủ trì **Trụ cột 2: Trí thông minh phát triển và cải thiện theo thời gian**
-- **Thư mục dự án:** `F:\K1_N4_PhatTrienCacHeThongThongMinh`
+- **Thư mục dự án:** `F:\K1_N4_PhatTrienCacHeThongThongMinh\Website-xemphimtructuyen`
 - **Tài liệu tham chiếu:** `KeHoach_CineMatch_v3.0.docx` & `PhanCong_CineMatch_v1.1.docx`
 
 ---
@@ -13,7 +13,7 @@
 Toàn bộ khung mã nguồn Học máy của **Thành viên C (`C1 → C8`)** đã được thiết lập, cài đặt môi trường ảo Python 3.13 (`.venv`) và chạy kiểm thử thành công trọn luồng trên dữ liệu thật `MovieLens ml-latest-small` (`9.734` phim có TMDB ID, `610` người dùng, `100.823` lượt đánh giá):
 
 ```text
-F:\K1_N4_PhatTrienCacHeThongThongMinh\
+F:\K1_N4_PhatTrienCacHeThongThongMinh\Website-xemphimtructuyen\
 ├── .venv\                              # [C1] Môi trường Python 3.13 (scipy, sklearn, lightgbm, pandas, pyarrow, matplotlib)
 ├── requirements-ml.txt                 # [C1] Danh sách thư viện chuẩn để README hướng dẫn máy khác cài đặt
 ├── ml\
@@ -44,7 +44,7 @@ F:\K1_N4_PhatTrienCacHeThongThongMinh\
 
 ## 2. Cách chạy các lệnh của Thành viên C
 
-Mở PowerShell tại thư mục `F:\K1_N4_PhatTrienCacHeThongThongMinh`:
+Mở PowerShell tại thư mục `F:\K1_N4_PhatTrienCacHeThongThongMinh\Website-xemphimtructuyen`:
 
 ### Chạy trọn bộ `C1 → C8` bằng 1 lệnh duy nhất
 ```powershell
