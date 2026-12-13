@@ -1,0 +1,10 @@
+# Tự động chuẩn hoá xuống dòng giữa Windows / macOS / Linux khi 3 thành viên cùng code
+* text=auto eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Đánh dấu file nhị phân để Git không cố merge text
+*.pkl binary
+*.parquet binary
+*.png binary
+*.docx binary
