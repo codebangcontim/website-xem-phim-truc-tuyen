@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.api.chat import router as chat_router
 from backend.api.recommend import router as recommend_router
 from backend.api.system_models import router as system_models_router
 from backend.services.inference_service import inference_service
@@ -30,13 +31,19 @@ app = FastAPI(
         "Hệ thống khuyến nghị phim cá nhân hoá 2 tầng (TF-IDF + PureSVD -> LightGBM Ranker) "
         "với vòng đời cải thiện theo thời gian."
     ),
-    version="3.0.0",
+    version="3.1.0",
     lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+        "http://localhost:3000",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -44,6 +51,7 @@ app.add_middleware(
 
 app.include_router(recommend_router)
 app.include_router(system_models_router)
+app.include_router(chat_router)
 
 
 @app.get("/api/health", tags=["System"])

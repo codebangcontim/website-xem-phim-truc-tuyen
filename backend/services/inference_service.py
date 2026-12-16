@@ -24,7 +24,8 @@ from ml.build_ranking_data import (
 )
 from ml.collab import SVDRecommender
 from ml.config import DATA_DIR, EXPLORATION_SLOTS, MAX_CANDIDATES_PER_USER, RELEVANT_THRESHOLD
-from ml.experiments.exp1_compare_5 import apply_8_plus_2_exploration
+from ml.explain import explain as build_shap_explanation
+from ml.exploration import select_with_exploration
 from ml.prepare_dev_data import prepare_parquet_datasets
 from ml.ranker import CineMatchRanker
 from ml.registry import ModelRegistry
@@ -92,7 +93,7 @@ class RecommendationInferenceService:
             return None
         liked_idxs = [cb.movie_to_idx_[m] for m in valid_liked]
         cand_vec = cb.tfidf_matrix_[cand_idx]
-        tfidf_sims = np.asarray(cb.tfidf_matrix_[liked_idxs] @ cand_vec.T).ravel()
+        tfidf_sims = (cb.tfidf_matrix_[liked_idxs] @ cand_vec.T).toarray().ravel()
 
         cand_genres = self.ctx.movie_genres.get(candidate_id, set())
         combined_scores = []
@@ -194,7 +195,7 @@ class RecommendationInferenceService:
             clean_map = {int(k): float(v) for k, v in req.user_ratings.items()}
             user_key = clean_map
             excluded.update(clean_map.keys())
-            liked_movies = [m for m, r in clean_map.items() if r >= RELEVANT_THRESHOLD or r >= 0.6]
+            liked_movies = [m for m, r in clean_map.items() if r >= RELEVANT_THRESHOLD]
             for m in liked_movies:
                 pref_genres.update(self.ctx.movie_genres.get(m, set()))
         elif req.user_id is not None and int(req.user_id) in self.ctx.user_seen:
@@ -282,7 +283,6 @@ class RecommendationInferenceService:
             record_map = {rec["movie_id"]: rec for rec in ranked_records}
             ordered_ids = [rec["movie_id"] for rec in ranked_records]
 
-            exploit_Set: set[int]
             if req.enable_exploration and req.top_k >= 5:
                 exp_slots = min(EXPLORATION_SLOTS, max(1, req.top_k // 5))
                 safe_good_pool = self._filter_safety_and_context(
@@ -291,33 +291,38 @@ class RecommendationInferenceService:
                     allow_adult=req.allow_adult,
                     free_minutes=req.free_minutes,
                 )
-                rng = np.random.default_rng(abs(hash(str(user_key))) % (2**31 - 1))
-                final_ids = apply_8_plus_2_exploration(
+                selected_entries = select_with_exploration(
                     ordered_ids,
-                    ctx=self.ctx,
+                    movie_genres_map=self.ctx.movie_genres,
                     seen_ids=excluded,
                     good_catalog_pool=safe_good_pool,
-                    rng=rng,
                     k=req.top_k,
                     explore_slots=exp_slots,
+                    seed=abs(hash(str(user_key))) % (2**31 - 1),
                 )
-                exploit_Set = set(ordered_ids[: req.top_k - exp_slots])
             else:
-                final_ids = ordered_ids[: req.top_k]
-                exploit_Set = set(final_ids)
+                selected_entries = [
+                    {"movie_id": mid, "is_exploration": False, "exploration_type": None}
+                    for mid in ordered_ids[: req.top_k]
+                ]
 
             items = []
-            for mid in final_ids:
+            for entry in selected_entries:
+                mid = int(entry["movie_id"])
                 meta = self.movie_meta[mid]
                 rec_info = record_map.get(mid, {"score": 0.0, "contribs": {}, "top_reasons": []})
-                is_exp = mid not in exploit_Set
-                reason = self._build_reason_text(
-                    movie_id=mid,
+                is_exp = bool(entry["is_exploration"])
+                matched_title = self._find_most_similar_liked_title(mid, liked_movies)
+                reason = build_shap_explanation(
+                    user={
+                        "preferred_genres": list(pref_genres),
+                        "matched_liked_title": matched_title,
+                    },
+                    movie=meta,
                     contribs=rec_info["contribs"],
-                    liked_movie_ids=liked_movies,
-                    preferred_genres=pref_genres,
-                    free_minutes=req.free_minutes,
+                    context={"free_minutes": req.free_minutes},
                     is_exploration=is_exp,
+                    exploration_type=entry.get("exploration_type"),
                 )
                 items.append(
                     RecommendedMovieItem(
