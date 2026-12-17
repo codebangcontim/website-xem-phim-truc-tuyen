@@ -1,6 +1,19 @@
 # Frontend CineMatch (React + Vite)
 
-Thư mục dành cho giao diện người dùng (Trụ cột 1 & Trụ cột 3) và bảng điều khiển vòng đời mô hình (Trụ cột 2):
+Giao diện người dùng **CineMatch** (Trụ cột 1 & Trụ cột 3 – Thành viên B) tích hợp sẵn Trang Hệ thống (Trụ cột 2 – Thành viên C).
 
-- `src/api/systemModelsApi.js`: Hàm gọi `POST /api/recommend` (nhận Top 10 + câu lý do SHAP + cờ Khám phá 8+2) và `GET /api/system/models`.
-- `src/pages/SystemModelDashboard.jsx`: Component **Trang "Hệ thống"** hiển thị phiên bản mô hình đang chạy (`v4`), bảng điểm tiến triển `v1 → v4` và lịch sử kiểm định Cổng đánh giá.
+## Các trang chính
+- `/` – **Trang chủ**: Hero #1, **Top 10 dành cho bạn** (8 khai thác + 2 thẻ *KHÁM PHÁ* + thẻ *★ MỚI* + 1 dòng lý do từ SHAP), hàng *Vì bạn thích «phim»*, *Thịnh hành*, và ô Tìm kiếm.
+- `/auth` & `/onboarding` – **Đăng ký & Khởi động nguội (B3)**: nhập năm sinh (lọc độ tuổi), đồng ý quyền riêng tư, chọn 3–5 phim & thể loại (có nút bỏ qua).
+- `/movie/:id` – **Chi tiết phim**: trình phát trailer YouTube nhúng, đánh giá 1–5 sao, Yêu thích, *Không quan tâm*, đo thời gian ở trang, và *Phim tương tự*.
+- `/chat` – **Chat AI tìm phim trong kho (B8 – RAG 5 bước)**: tách ý định (tâm trạng, thời lượng, thể loại, phim tham chiếu), kiểm tra cứng 100% `movie_id` trong kho, nút *Hữu ích / Không hữu ích*, dự phòng khi API LLM lỗi.
+- `/me/profile` – **Hồ sơ sở thích của bạn (B9)**: biểu đồ mức ưa thích thể loại (Recharts), Top 5 phim ảnh hưởng nhiều nhất, lịch sử tương tác và nút *Xoá lịch sử*.
+- `/admin/system` – **Trang Hệ thống (C9)**: gắn nguyên bản `src/pages/SystemModelDashboard.jsx` của Thành viên C.
+
+## Cách chạy nhanh
+```powershell
+cd frontend
+npm.cmd install
+npm.cmd run dev
+```
+Mở trình duyệt tại `http://localhost:5173`. (Bật thêm Backend FastAPI ở cổng `8000` để kết nối mô hình LightGBM thật; nếu chưa bật, Frontend vẫn tự chạy mượt ở chế độ dự phòng cục bộ.)

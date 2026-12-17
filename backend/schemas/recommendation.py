@@ -48,6 +48,7 @@ class RecommendedMovieItem(BaseModel):
     title: str
     genres: list[str]
     runtime: float | None = None
+    poster_url: str | None = None
     score: float
     is_exploration: bool = False
     reason: str
