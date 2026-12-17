@@ -4,8 +4,8 @@ Hồ sơ sở thích tức thời của người dùng (Task A4 + A5 - Trụ c�
 Phụ trách: Thành viên A.
 
 A4 - `build_profile(user_id)`:
-    Gom lịch sử tương tác (bảng `interactions` của A2 + điểm sao nền trong
-    `ml/data/ratings_clean.parquet`), lọc nhiễu, nhân suy giảm theo thời gian
+    Gom lịch sử tương tác (bảng `interactions` của A2 + điểm sao nền T1/T2 khi
+    bật cho đánh giá offline), lọc nhiễu, nhân suy giảm theo thời gian
     (`half_life_days = 30`), rồi dựng:
     - `preference_vector`: vector TF-IDF sở thích (dùng thẳng với `content_score`)
     - `genre_affinities` : điểm ưa thích từng thể loại
@@ -36,6 +36,8 @@ from __future__ import annotations
 
 import math
 import threading
+import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping, Sequence
@@ -45,7 +47,11 @@ import numpy as np
 from ml.config import DATA_DIR
 from ml.signals import classify_signal, load_signal_weights, time_decay_factor
 
-RATINGS_PATH = DATA_DIR / "ratings_clean.parquet"
+# Điểm nền cho đánh giá offline chỉ dùng T1/T2; file gộp chứa cả tập test cuối.
+BASE_RATING_PATHS = (
+    DATA_DIR / "ratings_T1.parquet",
+    DATA_DIR / "ratings_T2.parquet",
+)
 
 # Thời gian cache hồ sơ trong bộ nhớ (giây). Tương tác mới luôn gọi refresh ngay,
 # nên TTL chỉ là lưới an toàn khi có tương tác ghi từ tiến trình khác.
@@ -130,23 +136,27 @@ def _as_utc(value: datetime | None) -> datetime:
 # ---------------------------------------------------------------------------
 # Nguồn dữ liệu
 # ---------------------------------------------------------------------------
-_RATINGS_CACHE: tuple[float, Any] | None = None
+_RATINGS_CACHE: tuple[tuple[float, ...], Any] | None = None
 _MOVIE_META: dict[int, dict[str, Any]] | None = None
 
 
 def _ratings_frame():
-    """Đọc điểm sao nền một lần, cache theo thời điểm sửa file."""
+    """Đọc và ghép rating T1/T2 cho đánh giá offline; tuyệt đối không nạp T3."""
     global _RATINGS_CACHE
-    if not RATINGS_PATH.exists():
+    if not all(path.exists() for path in BASE_RATING_PATHS):
         return None
-    mtime = RATINGS_PATH.stat().st_mtime
-    if _RATINGS_CACHE is not None and _RATINGS_CACHE[0] == mtime:
+    mtimes = tuple(path.stat().st_mtime for path in BASE_RATING_PATHS)
+    if _RATINGS_CACHE is not None and _RATINGS_CACHE[0] == mtimes:
         return _RATINGS_CACHE[1]
 
     import pandas as pd
 
-    frame = pd.read_parquet(RATINGS_PATH, columns=["user_id", "movie_id", "rating", "timestamp"])
-    _RATINGS_CACHE = (mtime, frame)
+    frames = [
+        pd.read_parquet(path, columns=["user_id", "movie_id", "rating", "timestamp"])
+        for path in BASE_RATING_PATHS
+    ]
+    frame = pd.concat(frames, ignore_index=True)
+    _RATINGS_CACHE = (mtimes, frame)
     return frame
 
 
@@ -224,7 +234,7 @@ def _load_session_rows(session: Any, session_key: str) -> list[dict[str, Any]]:
 
 def _base_rows(user_id: int | None) -> list[dict[str, Any]]:
     """
-    Điểm sao nền từ `ratings_clean.parquet` (T1 + T2 + T3 đã ghép sẵn).
+    Điểm sao nền từ T1/T2, chỉ dùng khi bật rõ ràng cho đánh giá offline.
     Dùng `classify_signal("rating", ...)` để có cùng quy tắc trọng số như hệ thống.
     """
     if user_id is None:
@@ -272,9 +282,12 @@ def build_profile(
         as_of               : mốc thời gian tham chiếu, mặc định là bây giờ (UTC).
                               Dùng cho các kịch bản theo thời gian ở A6/A7.
         top_movies_limit    : số phim ảnh hưởng mạnh nhất cần trả về.
-        include_base_ratings: gộp thêm điểm sao nền trong `ratings_clean.parquet`.
+        include_base_ratings: gộp điểm nền T1/T2 (dành cho kiểm thử/đánh giá offline).
         db_session          : session SQLAlchemy có sẵn (tuỳ chọn).
         content_index       : chỉ mục TF-IDF có sẵn (tuỳ chọn, mặc định tự nạp).
+
+    Đây là builder cấp thấp giữ mặc định tương thích cho thí nghiệm offline;
+    các hàm dùng cho web (`get_profile` / `refresh_profile`) tắt nguồn này mặc định.
 
     Trả về `UserProfile`. Người dùng mới chưa có tương tác:
     `has_profile=False`, `preference_vector=None`, danh sách rỗng — tầng trên
@@ -416,8 +429,53 @@ def _db_exclusion_set(
 # ---------------------------------------------------------------------------
 # A5: cache hồ sơ và làm mới tức thời
 # ---------------------------------------------------------------------------
-_CACHE: dict[tuple[str, Any], tuple[float, UserProfile]] = {}
+MAX_CACHE_SIZE = 500
+_CACHE: OrderedDict[tuple[str, Any, int, bool, str | None], tuple[float, UserProfile]] = OrderedDict()
 _CACHE_LOCK = threading.Lock()
+
+
+def _actor_key(user_id: int | None, session_key: str | None) -> tuple[str, Any]:
+    return ("user", int(user_id)) if user_id is not None else ("session", str(session_key))
+
+
+def _cache_key(
+    user_id: int | None,
+    session_key: str | None,
+    top_movies_limit: int,
+    include_base_ratings: bool,
+    as_of: datetime | None,
+) -> tuple[str, Any, int, bool, str | None]:
+    # as_of cũng làm thay đổi kết quả trong các replay offline.
+    as_of_key = _as_utc(as_of).isoformat(timespec="microseconds") if as_of is not None else None
+    return (
+        *_actor_key(user_id, session_key),
+        int(top_movies_limit),
+        bool(include_base_ratings),
+        as_of_key,
+    )
+
+
+def _purge_expired_locked(now: float | None = None) -> None:
+    """Xoá mục quá TTL; chỉ gọi khi đang giữ `_CACHE_LOCK`."""
+    current = time.monotonic() if now is None else now
+    expired = [
+        key for key, (created_at, _profile) in _CACHE.items()
+        if current - created_at > DEFAULT_CACHE_TTL_SECONDS
+    ]
+    for key in expired:
+        _CACHE.pop(key, None)
+
+
+def _store_profile(
+    key: tuple[str, Any, int, bool, str | None], profile: UserProfile
+) -> None:
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        _purge_expired_locked(now)
+        _CACHE[key] = (now, profile)
+        _CACHE.move_to_end(key)
+        while len(_CACHE) > MAX_CACHE_SIZE:
+            _CACHE.popitem(last=False)
 
 
 def refresh_profile(
@@ -426,7 +484,7 @@ def refresh_profile(
     session_key: str | None = None,
     as_of: datetime | None = None,
     top_movies_limit: int = 10,
-    include_base_ratings: bool = True,
+    include_base_ratings: bool = False,
     db_session: Any | None = None,
 ) -> UserProfile:
     """
@@ -443,8 +501,14 @@ def refresh_profile(
         include_base_ratings=include_base_ratings,
         db_session=db_session,
     )
+    key = _cache_key(user_id, session_key, top_movies_limit, include_base_ratings, as_of)
+    actor = _actor_key(user_id, session_key)
     with _CACHE_LOCK:
-        _CACHE[profile.actor_key] = (datetime.now(timezone.utc).timestamp(), profile)
+        _purge_expired_locked()
+        # Refresh thay thế mọi biến thể tham số đã cache cho cùng một actor.
+        for old_key in [key for key in _CACHE if key[:2] == actor]:
+            _CACHE.pop(old_key, None)
+    _store_profile(key, profile)
     return profile
 
 
@@ -456,20 +520,24 @@ def get_profile(
     force_refresh: bool = False,
     as_of: datetime | None = None,
     top_movies_limit: int = 10,
-    include_base_ratings: bool = True,
+    include_base_ratings: bool = False,
     db_session: Any | None = None,
 ) -> UserProfile:
     """
     Lấy hồ sơ trong cache; cache cũ hơn `max_age_seconds` thì tính lại.
 
-    Truyền `force_refresh=True` để bỏ qua cache.
+    Truyền `force_refresh=True` để bỏ qua cache. Điểm MovieLens nền mặc định tắt;
+    chỉ bật `include_base_ratings=True` trong kiểm thử/đánh giá offline.
     """
-    actor: tuple[str, Any] = ("user", int(user_id)) if user_id is not None else ("session", str(session_key))
+    key = _cache_key(user_id, session_key, top_movies_limit, include_base_ratings, as_of)
     if not force_refresh:
         with _CACHE_LOCK:
-            cached = _CACHE.get(actor)
+            _purge_expired_locked()
+            cached = _CACHE.get(key)
+            if cached is not None:
+                _CACHE.move_to_end(key)
         if cached is not None:
-            age = datetime.now(timezone.utc).timestamp() - cached[0]
+            age = time.monotonic() - cached[0]
             if age <= max_age_seconds:
                 return cached[1]
 
@@ -485,14 +553,18 @@ def get_profile(
 
 def invalidate_profile(user_id: int | None = None, *, session_key: str | None = None) -> bool:
     """Xoá hồ sơ khỏi cache. Trả `True` nếu có bản trong cache."""
-    actor: tuple[str, Any] = ("user", int(user_id)) if user_id is not None else ("session", str(session_key))
+    actor = _actor_key(user_id, session_key)
     with _CACHE_LOCK:
-        return _CACHE.pop(actor, None) is not None
+        matching = [key for key in _CACHE if key[:2] == actor]
+        for key in matching:
+            _CACHE.pop(key, None)
+        return bool(matching)
 
 
 def cache_size() -> int:
     """Số hồ sơ đang giữ trong bộ nhớ (dùng cho kiểm thử / giám sát)."""
     with _CACHE_LOCK:
+        _purge_expired_locked()
         return len(_CACHE)
 
 

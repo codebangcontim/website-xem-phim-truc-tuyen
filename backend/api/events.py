@@ -11,6 +11,7 @@ do `backend/db/events.py` + `ml/signals.py` xử lý, router chỉ lo phần HTT
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -28,6 +29,7 @@ from backend.schemas.events import (
 )
 
 router = APIRouter(prefix="/api", tags=["Pillar 3 - Feedback Loop"])
+logger = logging.getLogger(__name__)
 
 
 def _utc(value: datetime) -> datetime:
@@ -60,11 +62,15 @@ def _refresh_profile(user_id: int | None, session_key: str | None) -> None:
         from ml.profile import refresh_profile
 
         if user_id is not None:
-            refresh_profile(user_id=user_id)
+            refresh_profile(user_id=user_id, include_base_ratings=False)
         elif session_key:
-            refresh_profile(session_key=session_key)
+            refresh_profile(session_key=session_key, include_base_ratings=False)
     except Exception:  # pragma: no cover - hồ sơ là bước phụ
-        pass
+        logger.exception(
+            "Không thể làm mới hồ sơ cho user_id=%s session_key=%s",
+            user_id,
+            session_key,
+        )
 
 
 def _position_in_impression(impression: Impression, movie_id: int) -> int | None:
