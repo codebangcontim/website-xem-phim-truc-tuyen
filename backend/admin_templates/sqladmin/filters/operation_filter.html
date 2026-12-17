@@ -1,0 +1,34 @@
+{% extends "sqladmin/filters/base_filter.html" %}
+
+{% block filter_body %}
+  {% set current_filter = request.query_params.get(filter.parameter_name, '') %}
+  {% set current_op = request.query_params.get(filter.parameter_name + '_op', '') %}
+  {% set op_options = filter.get_operation_options_for_model(model_view.model) %}
+  {% set single_op = op_options | length == 1 %}
+
+  <form method="get" class="d-flex flex-column filter-form">
+    {% for key, value in request.query_params.items() %}
+      {% if key != filter.parameter_name and key != filter.parameter_name + '_op' and key != 'error' %}
+      <input type="hidden" name="{{ key }}" value="{{ value }}">
+      {% endif %}
+    {% endfor %}
+
+    <select name="{{ filter.parameter_name }}_op" class="form-select form-select-sm" required>
+      <option value="" {% if single_op %}disabled{% endif %}>Chọn phép so sánh...</option>
+      {% for op_value, op_label in op_options %}
+      <option value="{{ op_value }}"
+        {% if current_op == op_value or (not current_op and single_op) %}selected{% endif %}>{{ op_label }}</option>
+      {% endfor %}
+    </select>
+
+    <input
+      type="text"
+      name="{{ filter.parameter_name }}"
+      placeholder="{{ filter.placeholder if filter.placeholder is defined and filter.placeholder else 'Nhập giá trị' }}"
+      class="form-control form-control-sm"
+      value="{{ current_filter }}"
+      required>
+
+    <button type="submit" class="btn btn-sm btn-outline-primary">{{ _("Apply Filter") }}</button>
+  </form>
+{% endblock %}

@@ -1,0 +1,148 @@
+{% extends "sqladmin/layout.html" %}
+{% from 'sqladmin/_macros.html' import render_form_fields %}
+{% block content %}
+<div class="col-12">
+  <div class="card">
+    <div class="card-header">
+      <h3 class="card-title">{{ _("New %(name)s", name=model_view.name) }}</h3>
+      <div class="ms-auto">
+        <button type="button" class="btn btn-outline-secondary btn-sm"
+          data-bs-toggle="modal" data-bs-target="#leaveDraftModal">
+          <i class="fa-solid fa-arrow-left me-1"></i>Quay lại danh sách phim
+        </button>
+      </div>
+    </div>
+    <div class="card-body border-bottom py-3">
+      {% block create_form %}
+      <form id="movie-form" action="{{ url_for('admin:create', identity=model_view.identity) }}" method="POST"
+        enctype="multipart/form-data">
+        {# Trường ẩn cho chức năng Lưu nháp #}
+        <input type="hidden" name="draft_id" value="{{ draft_id if draft_id is defined and draft_id else '' }}">
+        <input type="hidden" name="draft_source" value="create">
+        <input type="hidden" id="draft-next-input" name="draft_next" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+        <div class="row">
+          {% if error %}
+          <div class="alert alert-danger alert-preline" role="alert">{{ error }}</div>
+          {% endif %}
+        </div>
+        {% if draft_banner is defined and draft_banner %}
+        <div class="alert alert-warning" role="alert">
+          <i class="fa-solid fa-file-pen me-1"></i>{{ draft_banner }}
+        </div>
+        {% endif %}
+        <fieldset class="form-fieldset">
+          {{ render_form_fields(form, form_opts=form_opts, ajax_lookup_url=url_for('admin:ajax_lookup', identity=model_view.identity)) }}
+        </fieldset>
+        <div class="row">
+          <div class="col-md-2">
+            <a href="{{ url_for('admin:list', identity=model_view.identity) }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" class="btn">
+              {{ _("Cancel") }}
+            </a>
+          </div>
+          <div class="col-md-6">
+            <div class="btn-group flex-wrap">
+              {% block submit_buttons_bottom  %}
+                <input type="submit" name="save" value="{{ _('Save') }}" class="btn">
+                {% if model_view.can_edit and model_view.has_permission(request, "edit") %}
+                <input type="submit" name="save" value="{{ _('Save and continue editing') }}" class="btn">
+                {% endif %}
+                <input type="submit" name="save" value="{{ _('Save and add another') }}" class="btn">
+                <input type="submit" name="save_draft" value="Lưu nháp" class="btn"
+                  formaction="{{ url_for('admin:view-draft-save') }}" formnovalidate
+                  title="Lưu tạm bản nháp, chưa đưa vào kho phim">
+              {% endblock %}
+            </div>
+          </div>
+        </div>
+      </form>
+      {% endblock %}
+    </div>
+  </div>
+</div>
+{# Hộp thoại hỏi lưu nháp khi bấm Quay lại danh sách phim #}
+<div class="modal fade" id="leaveDraftModal" tabindex="-1" aria-labelledby="leaveDraftModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="leaveDraftModalLabel">Quay lại danh sách phim?</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+      </div>
+      <div class="modal-body">
+        Bạn có muốn lưu thông tin đang nhập thành bản nháp trước khi quay lại không?
+        Nếu không lưu, các thông tin vừa nhập sẽ bị bỏ.
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Ở lại nhập tiếp</button>
+        <a href="{{ back_url if back_url is defined and back_url else url_for('admin:list', identity='movie') }}"
+          class="btn btn-outline-danger">Không lưu, quay lại</a>
+        <button type="submit" form="movie-form" class="btn btn-primary"
+          formaction="{{ url_for('admin:view-draft-save') }}" formnovalidate
+          data-back-url="{{ back_url if back_url is defined and back_url else url_for('admin:list', identity='movie') }}"
+          onclick="document.getElementById('draft-next-input').value = this.dataset.backUrl;">
+          <i class="fa-solid fa-floppy-disk me-1"></i>Lưu nháp rồi quay lại
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+{% if next_movie_id is defined and next_movie_id and not (draft_id is defined and draft_id) %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  var input = document.querySelector('form [name="movie_id"]');
+  if (!input) return;
+  // Mã phim tự điền và khoá lại để không sửa được (tránh trùng mã đã có)
+  input.readOnly = true;
+  input.style.backgroundColor = "#f1f4f8";
+  input.title = "Mã phim được tự động điền theo mã lớn nhất + 1, không sửa được";
+  if (!input.value) {
+    input.value = "{{ next_movie_id }}";
+  }
+});
+</script>
+{% endif %}
+{% if draft_json is defined and draft_json %}
+<script id="draft-data" type="application/json">{{ draft_json | safe }}</script>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  var el = document.getElementById("draft-data");
+  if (!el) return;
+  var data = JSON.parse(el.textContent);
+  Object.keys(data).forEach(function (name) {
+    var value = data[name];
+    document.querySelectorAll('form [name="' + name + '"]').forEach(function (field) {
+      if (field.type === "checkbox") {
+        field.checked = (value === "true" || value === "y" || value === "1");
+      } else if (value !== null && value !== undefined) {
+        field.value = value;
+      }
+    });
+  });
+});
+</script>
+{% endif %}
+{% endblock %}
+
+{% block head_css %}
+{{ super() }}
+{% if form is defined %}
+  {% set form_media = collect_form_media(form) %}
+  {% for url in form_media.css %}
+  <link rel="stylesheet" href="{{ url }}">
+  {% endfor %}
+{% endif %}
+{% endblock %}
+
+{% block tail %}
+{{ super() }}
+{% if form is defined %}
+  {% set form_media = collect_form_media(form) %}
+  {% for url in form_media.js %}
+  <script src="{{ url }}"></script>
+  {% endfor %}
+  {% for field in form if field.editor_init_template is defined %}
+    {% with field = field %}
+      {% include field.editor_init_template %}
+    {% endwith %}
+  {% endfor %}
+{% endif %}
+{% endblock %}

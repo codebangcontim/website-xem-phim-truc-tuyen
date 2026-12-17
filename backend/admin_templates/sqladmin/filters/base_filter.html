@@ -1,0 +1,19 @@
+<div class="mb-3">
+  {# Tiêu đề bộ lọc: icon + tên (tự xuống dòng) + dấu ? cố định ở cuối dòng #}
+  <div class="d-flex align-items-start gap-1 fw-bold mb-1 filter-title-row">
+    {% if filter.icon is defined and filter.icon %}
+    <i class="{{ filter.icon }} me-1 text-muted filter-title-icon" aria-hidden="true"></i>
+    {% endif %}
+    <span class="filter-title-text flex-grow-1">{{ filter.title }}</span>
+    {% if filter.help_text is defined and filter.help_text %}
+    <span class="text-muted ms-1 flex-shrink-0" tabindex="0" role="button"
+      data-bs-toggle="tooltip" data-bs-placement="top" title="{{ filter.help_text }}"
+      style="cursor: help;" aria-label="Giải thích bộ lọc {{ filter.title }}">
+      <i class="fa-solid fa-circle-question"></i>
+    </span>
+    {% endif %}
+  </div>
+  <div>
+    {% block filter_body %}{% endblock %}
+  </div>
+</div>

@@ -13,8 +13,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.api.chat import router as chat_router
+from backend.api.events import router as events_router
+from backend.admin import setup_admin
+from backend.api.profile import router as profile_router
 from backend.api.recommend import router as recommend_router
 from backend.api.system_models import router as system_models_router
+from backend.db.database import Base, get_engine
 from backend.services.inference_service import inference_service
 
 
@@ -22,6 +26,8 @@ from backend.services.inference_service import inference_service
 async def lifespan(_app: FastAPI):
     # Nạp mô hình SVD + LightGBM + Ma trận đặc trưng 1 lần duy nhất khi khởi động dịch vụ
     inference_service.startup_load()
+    # Tạo sẵn hai bảng impressions / interactions nếu CSDL còn trống (Task A2)
+    Base.metadata.create_all(bind=get_engine())
     yield
 
 
@@ -52,6 +58,11 @@ app.add_middleware(
 app.include_router(recommend_router)
 app.include_router(system_models_router)
 app.include_router(chat_router)
+app.include_router(events_router)
+app.include_router(profile_router)
+
+# Khu quản trị SQLAdmin (Task A8): CRUD phim & người dùng tại /admin
+setup_admin(app)
 
 
 @app.get("/api/health", tags=["System"])

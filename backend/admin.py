@@ -1,0 +1,1269 @@
+"""
+Khu quản trị CRUD phim và người dùng bằng SQLAdmin (Task A8 - Trụ cột 3).
+
+- Gắn vào FastAPI tại `/admin` bằng `setup_admin(app)` (gọi trong `backend/main.py`).
+- Dùng chung engine/session với phần còn lại của backend (`backend/db/database.py`),
+  nên chạy được cả SQLite lẫn PostgreSQL theo `DATABASE_URL` trong `.env`.
+- Đăng nhập quản trị đọc `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_SECRET_KEY`
+  từ `.env`. Thiếu cấu hình thì mọi truy cập `/admin` bị chặn (403).
+- Sau khi lưu/sửa/xoá phim, hook `after_model_change` / `after_model_delete`
+  cập nhật chỉ mục TF-IDF (`models/tfidf.pkl`) ngay lập tức. Lỗi ở bước này chỉ
+  ghi log, không làm hỏng transaction CSDL chính. KHÔNG huấn luyện lại SVD/LightGBM.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import secrets
+from collections import Counter
+from pathlib import Path
+from urllib.parse import urlencode
+
+from fastapi import FastAPI
+from jinja2 import ChoiceLoader, FileSystemLoader
+from sqladmin import Admin, BaseView, ModelView, expose
+from sqladmin.authentication import AuthenticationBackend
+from sqladmin.filters import BooleanFilter, OperationColumnFilter, StaticValuesFilter
+from sqlalchemy import case, delete, func, select
+from starlette.datastructures import URL
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse, RedirectResponse, Response
+from wtforms import FloatField
+
+from backend.db import database
+from backend.db.database import get_engine, get_session_factory
+from backend.db.models import Impression, Interaction, Movie, MovieDraft, User, utc_now
+
+logger = logging.getLogger("cinematch.admin")
+
+# Thư mục mẫu HTML ghi đè (chỉ đổi chữ hiển thị, không đụng SQLAdmin gốc)
+ADMIN_TEMPLATES_DIR = Path(__file__).resolve().parent / "admin_templates"
+
+
+# ---------------------------------------------------------------------------
+# Xác thực quản trị
+# ---------------------------------------------------------------------------
+def _admin_credentials() -> tuple[str, str, str]:
+    """Đọc bộ ba biến môi trường quản trị (đã nạp `.env` một lần)."""
+    database._load_dotenv_once()
+    return (
+        os.getenv("ADMIN_USERNAME", "").strip(),
+        os.getenv("ADMIN_PASSWORD", "").strip(),
+        os.getenv("ADMIN_SECRET_KEY", "").strip(),
+    )
+
+
+def _configuration_missing() -> Response:
+    """Phản hồi 403 khi thiếu cấu hình quản trị (không mở `/admin` tự do)."""
+    return PlainTextResponse(
+        "Khu quản trị chưa được cấu hình. "
+        "Đặt ADMIN_USERNAME, ADMIN_PASSWORD, ADMIN_SECRET_KEY trong .env rồi khởi động lại.",
+        status_code=403,
+    )
+
+
+class AdminAuth(AuthenticationBackend):
+    """Đăng nhập `/admin` bằng tài khoản đặt trong `.env`."""
+
+    async def login(self, request: Request) -> Response | bool:
+        username, password, secret_key = _admin_credentials()
+        if not username or not password or not secret_key:
+            return _configuration_missing()
+
+        form = await request.form()
+        given_username = str(form.get("username") or "")
+        given_password = str(form.get("password") or "")
+
+        # So sánh hằng thời gian cho cả hai trường; luôn so sánh đủ 2 lần
+        user_ok = secrets.compare_digest(given_username.encode("utf-8"), username.encode("utf-8"))
+        pass_ok = secrets.compare_digest(given_password.encode("utf-8"), password.encode("utf-8"))
+        if user_ok and pass_ok:
+            request.session["admin_user"] = username
+            return True
+        return False
+
+    async def logout(self, request: Request) -> Response | bool:
+        request.session.clear()
+        return True
+
+    async def authenticate(self, request: Request) -> Response | bool:
+        username, password, secret_key = _admin_credentials()
+        # Thiếu bất kỳ biến nào -> chặn toàn bộ, kể cả khi đã có cookie cũ
+        if not username or not password or not secret_key:
+            return _configuration_missing()
+
+        session_user = request.session.get("admin_user")
+        if not session_user:
+            return False
+        return secrets.compare_digest(
+            str(session_user).encode("utf-8"), username.encode("utf-8")
+        )
+
+
+# ---------------------------------------------------------------------------
+# Tiện ích cho MovieAdmin
+# ---------------------------------------------------------------------------
+def _clean_text(value: object) -> str:
+    """`None`/rỗng -> chuỗi rỗng; còn lại ép về chuỗi đã bỏ khoảng trắng hai đầu."""
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def _clean_int(value: object) -> int | None:
+    """Đổi sang số nguyên; rỗng/không hợp lệ -> `None`."""
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+def _movie_to_dict(movie: Movie) -> dict[str, object]:
+    """Chuyển ORM `Movie` thành dict đúng các trường `ml/content.py` cần."""
+    return {
+        "movie_id": int(movie.movie_id),
+        "title": _clean_text(movie.title),
+        "genres": _clean_text(movie.genres),
+        "genres_all": _clean_text(movie.genres_all),
+        "keywords": _clean_text(movie.keywords),
+        "overview": _clean_text(movie.overview),
+        "director": _clean_text(movie.director),
+        "cast": _clean_text(movie.cast),
+        "tags_text": _clean_text(movie.tags_text),
+        "year": _clean_int(movie.year),
+    }
+
+
+def _format_text(value: object) -> str:
+    """Hiển thị an toàn trong bảng quản trị (tránh chữ `None`)."""
+    return _clean_text(value)
+
+
+# Từ điển thể loại Anh -> Việt, CHỈ dùng lúc hiển thị trên `/admin`.
+# Không ghi vào CSDL; giá trị gốc trong `movies` và `ml/content.py` giữ nguyên tiếng Anh.
+GENRE_LABELS_VI: dict[str, str] = {
+    "Action": "Hành động",
+    "Adventure": "Phiêu lưu",
+    "Animation": "Hoạt hình",
+    "Children": "Thiếu nhi",
+    "Comedy": "Hài",
+    "Crime": "Tội phạm",
+    "Documentary": "Tài liệu",
+    "Drama": "Chính kịch",
+    "Family": "Gia đình",
+    "Fantasy": "Kỳ ảo",
+    "Film-Noir": "Phim đen (Noir)",
+    "History": "Lịch sử",
+    "Horror": "Kinh dị",
+    "IMAX": "IMAX",
+    "Music": "Âm nhạc",
+    "Musical": "Nhạc kịch",
+    "Mystery": "Bí ẩn",
+    "Romance": "Lãng mạn",
+    "Sci-Fi": "Khoa học viễn tưởng",
+    "Science Fiction": "Khoa học viễn tưởng",
+    "TV Movie": "Phim truyền hình",
+    "Thriller": "Giật gân",
+    "War": "Chiến tranh",
+    "Western": "Cao bồi (Western)",
+    # Một số thể loại TMDB thường gặp thêm
+    "Action & Adventure": "Hành động & Phiêu lưu",
+    "Kids": "Thiếu nhi",
+    "News": "Thời sự",
+    "Reality": "Thực tế",
+    "Sci-Fi & Fantasy": "Khoa học viễn tưởng & Kỳ ảo",
+    "Soap": "Phim dài kỳ",
+    "Talk": "Trò chuyện",
+    "War & Politics": "Chiến tranh & Chính trị",
+    "Short": "Phim ngắn",
+    "Unknown": "Không rõ",
+}
+
+# Bản tra không phân biệt hoa/thường, bỏ khoảng trắng thừa
+_GENRE_LOOKUP_VI: dict[str, str] = {k.casefold(): v for k, v in GENRE_LABELS_VI.items()}
+
+
+def _translate_genres(value: object) -> str:
+    """Dịch chuỗi thể loại (`A|B` hoặc `A, B`) sang tiếng Việt để hiển thị.
+
+    - `None`/rỗng -> chuỗi rỗng.
+    - Tách theo `|` hoặc `,`, bỏ khoảng trắng thừa.
+    - Thể loại lạ (không có trong từ điển) giữ nguyên bản gốc.
+    - Chỉ dùng cho hiển thị; không làm thay đổi dữ liệu lưu trong CSDL.
+    """
+    text = _clean_text(value)
+    if not text:
+        return ""
+    parts = [part.strip() for part in text.replace(",", "|").split("|")]
+    translated = [
+        _GENRE_LOOKUP_VI.get(part.casefold(), part) for part in parts if part
+    ]
+    return ", ".join(translated)
+
+
+# ---------------------------------------------------------------------------
+# Dịch nhãn giao diện `/admin` (chỉ lúc hiển thị)
+# ---------------------------------------------------------------------------
+# Khóa là chuỗi gốc tiếng Anh trong mẫu SQLAdmin (giữ nguyên `%(... )s`), chỉ đổi bản dịch.
+ADMIN_LABELS_VI: dict[str, str] = {
+    # Danh sách / phân trang
+    "Actions": "Hành động",
+    "Delete selected items": "Xoá mục đã chọn",
+    "Search": "Tìm kiếm",
+    "Select all": "Chọn tất cả",
+    "Select item": "Chọn mục",
+    "View": "Xem",
+    "Edit": "Sửa",
+    "Delete": "Xoá",
+    "Showing %(start)s to %(end)s of %(count)s items": "Hiển thị %(start)s–%(end)s trên tổng %(count)s mục",
+    "prev": "Trước",
+    "next": "Sau",
+    "Show": "Hiển thị",
+    "%(size)s / Page": "%(size)s / trang",
+    "Filters": "Bộ lọc",
+    "Apply Filter": "Áp dụng",
+    "Clear filter": "Xoá bộ lọc",
+    "Export": "Xuất dữ liệu",
+    "New %(name)s": "Thêm %(name)s",
+    "You are not authorized to view these records.": "Bạn không có quyền xem các bản ghi này.",
+    # Tạo / sửa / chi tiết
+    "Edit %(name)s": "Sửa %(name)s",
+    "Cancel": "Huỷ",
+    "Save": "Lưu",
+    "Save and continue editing": "Lưu và tiếp tục sửa",
+    "Save and add another": "Lưu và thêm mới",
+    "Save as new": "Lưu thành bản mới",
+    "Column": "Trường",
+    "Value": "Giá trị",
+    "Go Back": "Quay lại",
+    # Đăng nhập / đăng xuất
+    "Login": "Đăng nhập",
+    "Login to %(title)s": "Đăng nhập %(title)s",
+    "Logout": "Đăng xuất",
+    "Username": "Tên đăng nhập",
+    "Password": "Mật khẩu",
+    "Enter username": "Nhập tên đăng nhập",
+    "Language": "Ngôn ngữ",
+    "Invalid credentials.": "Sai tên đăng nhập hoặc mật khẩu.",
+    # Hộp thoại / thông báo
+    "Please confirm": "Xác nhận",
+    "This will permanently delete %(name)s %(pk)s?": "Xoá vĩnh viễn %(name)s %(pk)s?",
+    "The request failed": "Yêu cầu thất bại",
+    "Close": "Đóng",
+    "Done": "Xong",
+    "Yes": "Có",
+    # Nhập / xuất CSV
+    "Import CSV": "Nhập CSV",
+    "Choose CSV file": "Chọn tệp CSV",
+    "No file selected": "Chưa chọn tệp",
+    "Import": "Nhập",
+    "Import progress": "Tiến độ nhập",
+    "Import result": "Kết quả nhập",
+    "Missed rows": "Dòng bị bỏ qua",
+    "Refresh list": "Tải lại danh sách",
+    "Skip invalid rows and continue import": "Bỏ qua dòng lỗi và tiếp tục nhập",
+    "Download CSV": "Tải CSV",
+    "Download TXT": "Tải TXT",
+    "%(processed)s/%(total)s rows processed": "Đã xử lý %(processed)s/%(total)s dòng",
+    "%(imported)s imported, %(skipped)s skipped, %(processed)s/%(total)s rows processed": (
+        "Đã nhập %(imported)s, bỏ qua %(skipped)s, xử lý %(processed)s/%(total)s dòng"
+    ),
+    "%(imported)s imported, %(skipped)s skipped, %(processed)s/%(total)s rows processed - saving valid rows... (%(seconds)ss)": (
+        "Đã nhập %(imported)s, bỏ qua %(skipped)s, xử lý %(processed)s/%(total)s dòng - đang lưu các dòng hợp lệ... (%(seconds)ss)"
+    ),
+}
+
+
+def _vi_gettext(message: object, **variables: object) -> str:
+    """Hàm `_()` cho mẫu SQLAdmin: dịch nhãn theo từ điển, giữ nguyên nếu chưa có."""
+    text = str(message)
+    translated = ADMIN_LABELS_VI.get(text, text)
+    if variables:
+        try:
+            return translated % variables
+        except (KeyError, TypeError, ValueError):
+            return translated
+    return translated
+
+
+def _vi_ngettext(singular: object, plural: object, n: int, **variables: object) -> str:
+    """Bản dịch số ít/số nhiều cho mẫu có dùng `ngettext`."""
+    text = singular if n == 1 else plural
+    return _vi_gettext(text, **variables)
+
+
+def vi_text(message: object) -> str:
+    """Dịch một chuỗi hiển thị (dùng cho thông báo lỗi truyền từ Python)."""
+    return ADMIN_LABELS_VI.get(str(message), str(message))
+
+
+# ---------------------------------------------------------------------------
+# Bộ lọc tiếng Việt (chỉ đổi nhãn hiển thị, giữ nguyên cách lọc)
+# ---------------------------------------------------------------------------
+_OPERATION_LABELS_VI: dict[str, str] = {
+    "contains": "Chứa",
+    "equals": "Bằng",
+    "starts_with": "Bắt đầu bằng",
+    "ends_with": "Kết thúc bằng",
+    "greater_than": "Lớn hơn",
+    "less_than": "Nhỏ hơn",
+}
+
+
+class ViOperationFilter(OperationColumnFilter):
+    """OperationColumnFilter với nhãn phép so sánh tiếng Việt, icon và chú thích.
+
+    - `operations`: giới hạn danh sách phép so sánh phù hợp với từng cột
+      (vd cột thể loại chỉ cần 'contains', cột số chỉ cần so sánh lớn/nhỏ/bằng).
+    - `operation_labels`: đổi nhãn phép so sánh cho riêng cột này
+      (vd year: greater_than -> 'Sau năm', vote_average: greater_than -> 'Cao hơn').
+    - `placeholder`: gợi ý nhập liệu hiển thị trong ô giá trị.
+    """
+
+    def __init__(
+        self,
+        column: object,
+        title: str | None = None,
+        parameter_name: str | None = None,
+        icon: str = "",
+        help_text: str = "",
+        operations: list[str] | None = None,
+        operation_labels: dict[str, str] | None = None,
+        placeholder: str = "",
+    ) -> None:
+        super().__init__(column, title=title, parameter_name=parameter_name)  # type: ignore[arg-type]
+        self.icon = icon
+        self.help_text = help_text
+        self._allowed_operations = operations
+        self._operation_labels = operation_labels or {}
+        self.placeholder = placeholder or "Nhập giá trị"
+
+    def get_operation_options(self, column_obj: object) -> list[tuple[str, str]]:
+        options = super().get_operation_options(column_obj)  # type: ignore[arg-type]
+        result: list[tuple[str, str]] = []
+        for value, label in options:
+            if self._allowed_operations is not None and value not in self._allowed_operations:
+                continue
+            if value in self._operation_labels:
+                label = self._operation_labels[value]
+            else:
+                label = _OPERATION_LABELS_VI.get(value, label)
+            result.append((value, label))
+        return result
+
+
+class ViBooleanFilter(BooleanFilter):
+    """BooleanFilter với nhãn Tất cả / Có / Không, icon và chú thích."""
+
+    def __init__(
+        self,
+        column: object,
+        title: str | None = None,
+        parameter_name: str | None = None,
+        icon: str = "",
+        help_text: str = "",
+        **kwargs: object,
+    ) -> None:
+        super().__init__(column, title=title, parameter_name=parameter_name, **kwargs)  # type: ignore[arg-type]
+        self.icon = icon
+        self.help_text = help_text
+
+    async def lookups(self, request: Request, model: object, run_query: object) -> list[tuple[str, str]]:
+        return [("all", "Tất cả"), ("true", "Có"), ("false", "Không")]
+
+
+class ViStaticValuesFilter(StaticValuesFilter):
+    """StaticValuesFilter với nhãn 'Tất cả' tiếng Việt, icon và chú thích."""
+
+    def __init__(
+        self,
+        column: object,
+        values: list[tuple[str, str]],
+        title: str | None = None,
+        parameter_name: str | None = None,
+        icon: str = "",
+        help_text: str = "",
+        **kwargs: object,
+    ) -> None:
+        super().__init__(column, values, title=title, parameter_name=parameter_name, **kwargs)  # type: ignore[arg-type]
+        self.icon = icon
+        self.help_text = help_text
+
+    async def lookups(self, request: Request, model: object, run_query: object) -> list[tuple[str, str]]:
+        return [("__all", "Tất cả")] + list(self.values)
+
+
+# ---------------------------------------------------------------------------
+# ModelView: Phim
+# ---------------------------------------------------------------------------
+class MovieAdmin(ModelView, model=Movie):
+    """CRUD phim; lưu/xoá xong cập nhật chỉ mục TF-IDF ngay lập tức."""
+
+    name = "Phim"
+    name_plural = "Phim"
+    icon = "fa-solid fa-film"
+    page_size = 50
+
+    # movie_id nhập tay khi tạo phim (không tự tăng, khớp MovieLens)
+    form_include_pk = True
+
+    column_list = [
+        Movie.movie_id,
+        Movie.title,
+        Movie.year,
+        Movie.genres_all,
+        Movie.director,
+        Movie.runtime,
+        Movie.vote_average,
+        Movie.updated_at,
+    ]
+    column_searchable_list = [
+        Movie.title,
+        Movie.director,
+        Movie.cast,
+        Movie.keywords,
+        Movie.genres_all,
+    ]
+    column_filters = [
+        ViOperationFilter(
+            Movie.title,
+            title="Tiêu đề",
+            icon="fa-solid fa-heading",
+            help_text="Tìm phim theo tên. Chọn 'Chứa' để tìm gần đúng, 'Bắt đầu bằng' / 'Kết thúc bằng' để tìm theo đầu hoặc cuối tên, 'Trùng khớp chính xác' để tìm đúng tên phim.",
+            operation_labels={"equals": "Trùng khớp chính xác"},
+            placeholder="Nhập tên phim (vd: Toy Story)",
+        ),
+        ViOperationFilter(
+            Movie.genres_all,
+            title="Thể loại",
+            icon="fa-solid fa-masks-theater",
+            help_text="Lọc phim theo thể loại. Nhập tên thể loại bằng tiếng Anh như trong dữ liệu (Horror, Action, Comedy...) để tìm phim có thể loại đó.",
+            operations=["contains"],
+            operation_labels={"contains": "Có thể loại này"},
+            placeholder="Nhập thể loại tiếng Anh (vd: Horror)",
+        ),
+        ViOperationFilter(
+            Movie.director,
+            title="Đạo diễn",
+            icon="fa-solid fa-video",
+            help_text="Lọc phim theo tên đạo diễn, ví dụ nhập 'Nolan' và chọn 'Chứa' để tìm gần đúng.",
+            operation_labels={"equals": "Trùng khớp chính xác"},
+            placeholder="Nhập tên đạo diễn (vd: Nolan)",
+        ),
+        ViOperationFilter(
+            Movie.year,
+            title="Năm phát hành",
+            icon="fa-solid fa-calendar-days",
+            help_text="Lọc theo năm phát hành. Chọn 'Sau năm' 2000 để tìm phim từ sau năm 2000, 'Trước năm' 1990 để tìm phim cũ hơn, 'Đúng năm' để tìm đúng một năm.",
+            operation_labels={"equals": "Đúng năm", "greater_than": "Sau năm", "less_than": "Trước năm"},
+            placeholder="Nhập năm (vd: 2000)",
+        ),
+        ViOperationFilter(
+            Movie.vote_average,
+            title="Điểm đánh giá",
+            icon="fa-solid fa-star",
+            help_text="Điểm trung bình từ 0 đến 10. Chọn 'Cao hơn' 7 để tìm phim được đánh giá cao, 'Thấp hơn' 5 để tìm phim điểm thấp.",
+            operation_labels={"equals": "Bằng", "greater_than": "Cao hơn", "less_than": "Thấp hơn"},
+            placeholder="Nhập điểm 0–10 (vd: 7)",
+        ),
+        ViOperationFilter(
+            Movie.runtime,
+            title="Thời lượng (phút)",
+            icon="fa-solid fa-clock",
+            help_text="Thời lượng phim tính bằng phút. Chọn 'Dài hơn' 120 để tìm phim dài hơn 2 giờ, 'Ngắn hơn' 90 để tìm phim ngắn.",
+            operation_labels={"equals": "Bằng", "greater_than": "Dài hơn", "less_than": "Ngắn hơn"},
+            placeholder="Nhập số phút (vd: 120)",
+        ),
+        ViBooleanFilter(
+            Movie.adult,
+            title="Phim người lớn",
+            icon="fa-solid fa-triangle-exclamation",
+            help_text="Chọn 'Không' để ẩn phim dành cho người lớn; chọn 'Có' để chỉ hiện các phim đó.",
+        ),
+        ViBooleanFilter(
+            Movie.tmdb_matched,
+            title="Khớp TMDB",
+            icon="fa-solid fa-link",
+            help_text="'Có' = phim đã khớp dữ liệu TMDB; 'Không' = phim chưa khớp, thông tin có thể chưa đầy đủ.",
+        ),
+    ]
+    column_sortable_list = [
+        Movie.movie_id,
+        Movie.title,
+        Movie.year,
+        Movie.vote_average,
+        Movie.vote_count,
+        Movie.popularity,
+        Movie.runtime,
+        Movie.created_at,
+    ]
+    column_default_sort = [(Movie.movie_id, True)]
+    # SQLAdmin 0.34 chưa có converter cho kiểu Float -> dùng FloatField của WTForms
+    form_overrides = {
+        Movie.runtime: FloatField,
+        Movie.popularity: FloatField,
+        Movie.vote_average: FloatField,
+    }
+    form_excluded_columns = [Movie.created_at, Movie.updated_at]
+    # Thể loại chỉ dịch sang tiếng Việt lúc hiển thị (không sửa dữ liệu gốc)
+    column_formatters = {
+        Movie.genres: lambda m, a: _translate_genres(m.genres),
+        Movie.genres_all: lambda m, a: _translate_genres(m.genres_all),
+        Movie.tmdb_genres: lambda m, a: _translate_genres(m.tmdb_genres),
+        Movie.director: lambda m, a: _format_text(m.director),
+        Movie.runtime: lambda m, a: "" if m.runtime is None else f"{m.runtime:g}",
+        Movie.vote_average: lambda m, a: "" if m.vote_average is None else f"{m.vote_average:.2f}",
+    }
+    # Trang chi tiết phim: cùng thứ tự trường, cùng cách hiện giá trị cho mọi phim
+    column_details_list = [
+        Movie.movie_id,
+        Movie.title,
+        Movie.year,
+        Movie.genres,
+        Movie.genres_all,
+        Movie.tmdb_genres,
+        Movie.director,
+        Movie.cast,
+        Movie.runtime,
+        Movie.overview,
+        Movie.keywords,
+        Movie.tags_text,
+        Movie.vote_average,
+        Movie.vote_count,
+        Movie.popularity,
+        Movie.adult,
+        Movie.tmdb_matched,
+        Movie.tmdb_id,
+        Movie.imdb_id,
+        Movie.poster_path,
+        Movie.created_at,
+        Movie.updated_at,
+    ]
+    column_formatters_detail = {
+        Movie.movie_id: lambda m, a: str(m.movie_id),
+        Movie.title: lambda m, a: _format_text(m.title) or "—",
+        Movie.year: lambda m, a: "—" if m.year is None else str(m.year),
+        Movie.genres: lambda m, a: _translate_genres(m.genres) or "—",
+        Movie.genres_all: lambda m, a: _translate_genres(m.genres_all) or "—",
+        Movie.tmdb_genres: lambda m, a: _translate_genres(m.tmdb_genres) or "—",
+        Movie.director: lambda m, a: _format_text(m.director) or "—",
+        Movie.cast: lambda m, a: _format_text(m.cast) or "—",
+        Movie.runtime: lambda m, a: "—" if m.runtime is None else f"{m.runtime:g}",
+        Movie.overview: lambda m, a: _format_text(m.overview) or "—",
+        Movie.keywords: lambda m, a: _format_text(m.keywords) or "—",
+        Movie.tags_text: lambda m, a: _format_text(m.tags_text) or "—",
+        Movie.vote_average: lambda m, a: "—" if m.vote_average is None else f"{m.vote_average:.2f}",
+        Movie.vote_count: lambda m, a: "—" if m.vote_count is None else f"{m.vote_count:,}",
+        Movie.popularity: lambda m, a: "—" if m.popularity is None else f"{m.popularity:.2f}",
+        Movie.adult: lambda m, a: "Có" if m.adult else "Không",
+        Movie.tmdb_matched: lambda m, a: "Có" if m.tmdb_matched else "Không",
+        Movie.tmdb_id: lambda m, a: "—" if m.tmdb_id is None else str(m.tmdb_id),
+        Movie.imdb_id: lambda m, a: "—" if m.imdb_id is None else str(m.imdb_id),
+        Movie.poster_path: lambda m, a: _format_text(m.poster_path) or "—",
+        Movie.created_at: lambda m, a: "" if m.created_at is None else m.created_at.strftime("%d/%m/%Y %H:%M"),
+        Movie.updated_at: lambda m, a: "" if m.updated_at is None else m.updated_at.strftime("%d/%m/%Y %H:%M"),
+    }
+    column_labels = {
+        "movie_id": "Mã phim",
+        "title": "Tiêu đề",
+        "year": "Năm",
+        "genres": "Thể loại",
+        "genres_all": "Thể loại (gộp)",
+        "director": "Đạo diễn",
+        "cast": "Diễn viên",
+        "runtime": "Thời lượng (phút)",
+        "vote_average": "Điểm trung bình",
+        "vote_count": "Số phiếu",
+        "popularity": "Độ phổ biến",
+        "overview": "Tóm tắt",
+        "keywords": "Từ khoá",
+        "tags_text": "Thẻ",
+        "poster_path": "Đường dẫn ảnh",
+        "tmdb_id": "TMDB ID",
+        "imdb_id": "IMDb ID",
+        "tmdb_genres": "Thể loại TMDB",
+        "tmdb_matched": "Khớp TMDB",
+        "adult": "Người lớn",
+        "created_at": "Tạo lúc",
+        "updated_at": "Cập nhật lúc",
+    }
+
+    async def list_context(self, request: Request) -> dict[str, object]:
+        return {
+            "title": "Danh sách phim",
+            "subtitle": "Tìm kiếm, lọc, thêm, sửa hoặc xoá phim trong kho. Lưu hoặc xoá sẽ tự cập nhật chỉ mục TF-IDF.",
+            "drafts": _draft_rows(),
+        }
+
+    async def create_context(self, request: Request) -> dict[str, object]:
+        query_items = [
+            (key, value)
+            for key, value in request.query_params.multi_items()
+            if key != "draft_id"
+        ]
+        back_query = urlencode(query_items)
+        context: dict[str, object] = {
+            "title": "Thêm phim mới",
+            "subtitle": "Nhập đầy đủ thông tin phim; mã phim được tự động điền tiếp theo mã lớn nhất hiện có (tính cả bản nháp). Lưu xong phim được thêm vào chỉ mục TF-IDF.",
+            "next_movie_id": _next_movie_id(),
+            "back_url": str(request.url_for("admin:list", identity="movie"))
+            + (f"?{back_query}" if back_query else ""),
+        }
+        context.update(_draft_context(request, "create"))
+        return context
+
+    async def edit_context(self, request: Request) -> dict[str, object]:
+        context: dict[str, object] = {
+            "title": "Sửa phim",
+            "subtitle": "Chỉnh sửa thông tin phim. Không đổi được mã phim; lưu xong chỉ mục TF-IDF được cập nhật tự động.",
+        }
+        context.update(_draft_context(request, "edit"))
+        return context
+
+    async def details_context(self, request: Request) -> dict[str, object]:
+        return {
+            "subtitle": "Thông tin đầy đủ của phim trong kho.",
+        }
+
+    async def on_model_change(
+        self,
+        data: dict,
+        model: Movie,
+        is_created: bool,
+        request: Request,
+        session=None,
+    ) -> None:
+        """Chuẩn hoá dữ liệu trước khi lưu."""
+        if not is_created:
+            # Không cho đổi khóa chính: after_model_change cần đúng movie_id cũ
+            old_id = getattr(model, "movie_id", None)
+            if old_id is not None:
+                data["movie_id"] = int(old_id)
+
+        # Đồng bộ thể loại khi một trong hai cột để trống
+        genres = _clean_text(data.get("genres"))
+        genres_all = _clean_text(data.get("genres_all"))
+        if not genres and genres_all:
+            data["genres"] = genres_all
+        elif not genres_all and genres:
+            data["genres_all"] = genres
+
+        data["updated_at"] = utc_now()
+
+    async def after_model_change(
+        self,
+        data: dict,
+        model: Movie,
+        is_created: bool,
+        request: Request,
+        session=None,
+    ) -> None:
+        """Đồng bộ chỉ mục TF-IDF sau khi CSDL đã commit (chỉ TF-IDF, không SVD/LightGBM)."""
+        movie_id = getattr(model, "movie_id", None)
+        try:
+            movie = _movie_to_dict(model)
+            from ml.content import add_or_update_movie
+
+            info = add_or_update_movie(movie, save=True)
+            logger.info(
+                "A8: đồng bộ TF-IDF sau lưu phim movie_id=%s (%s, refit=%s)",
+                movie_id,
+                info.get("action"),
+                info.get("vectorizer_refit"),
+            )
+        except Exception:
+            # CSDL đã lưu xong; lỗi chỉ mục không được làm hỏng transaction chính
+            logger.exception("A8: Lỗi cập nhật chỉ mục TF-IDF cho movie_id=%s", movie_id)
+
+        # Lưu thật thành công -> xoá bản nháp tương ứng (nếu có)
+        if movie_id is not None:
+            try:
+                draft_source = "create" if is_created else "edit"
+                db_session = get_session_factory()()
+                try:
+                    db_session.execute(
+                        delete(MovieDraft).where(
+                            MovieDraft.source == draft_source,
+                            MovieDraft.movie_id == int(movie_id),
+                        )
+                    )
+                    db_session.commit()
+                finally:
+                    db_session.close()
+            except Exception:
+                logger.exception("A8: Lỗi xoá bản nháp phim movie_id=%s", movie_id)
+
+    async def on_model_delete(
+        self,
+        model: Movie,
+        request: Request,
+        session=None,
+    ) -> None:
+        """Lưu lại movie_id trước khi bản ghi bị xoá (tránh lỗi truy cập sau commit)."""
+        try:
+            movie_id = getattr(model, "movie_id", None)
+            if movie_id is not None:
+                request.state.deleted_movie_id = int(movie_id)
+        except Exception:
+            pass
+
+    async def after_model_delete(
+        self,
+        model: Movie,
+        request: Request,
+        session=None,
+    ) -> None:
+        """Xoá phim khỏi chỉ mục TF-IDF sau khi CSDL đã commit."""
+        movie_id = getattr(getattr(request, "state", None), "deleted_movie_id", None)
+        if movie_id is None:
+            try:
+                movie_id = int(model.movie_id)
+            except Exception:
+                movie_id = None
+        if movie_id is None:
+            return
+        try:
+            from ml.content import remove_movie
+
+            removed = remove_movie(int(movie_id), save=True)
+            logger.info("A8: đồng bộ TF-IDF sau xoá phim movie_id=%s (removed=%s)", movie_id, removed)
+        except Exception:
+            logger.exception("A8: Lỗi xoá phim movie_id=%s khỏi chỉ mục TF-IDF", movie_id)
+
+
+# ---------------------------------------------------------------------------
+# ModelView: Người dùng
+# ---------------------------------------------------------------------------
+class UserAdmin(ModelView, model=User):
+    """CRUD người dùng; tuyệt đối không hiển thị `hashed_password`."""
+
+    name = "Người dùng"
+    name_plural = "Người dùng"
+    icon = "fa-solid fa-users"
+    page_size = 50
+
+    column_list = [
+        User.user_id,
+        User.username,
+        User.email,
+        User.full_name,
+        User.role,
+        User.is_active,
+        User.created_at,
+    ]
+    column_searchable_list = [User.username, User.email, User.full_name]
+    column_filters = [
+        ViStaticValuesFilter(
+            User.role,
+            [("user", "Người dùng"), ("admin", "Quản trị viên")],
+            title="Vai trò",
+            icon="fa-solid fa-user-shield",
+            help_text="Chọn 'Người dùng' để lọc tài khoản thường, 'Quản trị viên' để lọc tài khoản quản trị.",
+        ),
+        ViBooleanFilter(
+            User.is_active,
+            title="Đang hoạt động",
+            icon="fa-solid fa-toggle-on",
+            help_text="'Có' = tài khoản đang dùng được; 'Không' = tài khoản đã bị khoá.",
+        ),
+        ViOperationFilter(
+            User.created_at,
+            title="Tạo lúc",
+            icon="fa-solid fa-calendar-plus",
+            help_text="Lọc theo ngày tạo tài khoản, dạng YYYY-MM-DD. Chọn 'Sau ngày' hoặc 'Trước ngày' để lọc theo mốc thời gian, 'Đúng ngày' để lọc một ngày cụ thể.",
+            operation_labels={"equals": "Đúng ngày", "greater_than": "Sau ngày", "less_than": "Trước ngày"},
+            placeholder="Nhập ngày YYYY-MM-DD (vd: 2026-01-01)",
+        ),
+    ]
+    column_sortable_list = [User.user_id, User.username, User.email, User.created_at]
+    column_default_sort = [(User.user_id, True)]
+
+    # Không hiện hash mật khẩu ở danh sách, chi tiết, nhập/xuất dữ liệu
+    column_details_list = [
+        User.user_id,
+        User.username,
+        User.email,
+        User.full_name,
+        User.role,
+        User.is_active,
+        User.created_at,
+        User.updated_at,
+    ]
+    column_export_exclude_list = [User.hashed_password]
+    form_excluded_columns = [User.hashed_password, User.created_at, User.updated_at]
+
+    column_labels = {
+        "user_id": "Mã người dùng",
+        "username": "Tên đăng nhập",
+        "email": "Email",
+        "full_name": "Họ và tên",
+        "role": "Vai trò",
+        "is_active": "Đang hoạt động",
+        "created_at": "Tạo lúc",
+        "updated_at": "Cập nhật lúc",
+    }
+
+    async def list_context(self, request: Request) -> dict[str, object]:
+        return {
+            "title": "Danh sách người dùng",
+            "subtitle": "Quản lý tài khoản ứng dụng: vai trò và trạng thái hoạt động. Mật khẩu băm không hiển thị.",
+        }
+
+    async def create_context(self, request: Request) -> dict[str, object]:
+        return {
+            "title": "Thêm người dùng",
+            "subtitle": "Tạo tài khoản người dùng mới. Mật khẩu băm không nhập ở biểu mẫu này.",
+        }
+
+    async def edit_context(self, request: Request) -> dict[str, object]:
+        return {
+            "title": "Sửa người dùng",
+            "subtitle": "Sửa thông tin tài khoản. Không hiển thị hay sửa mật khẩu băm.",
+        }
+
+    async def details_context(self, request: Request) -> dict[str, object]:
+        return {
+            "subtitle": "Thông tin chi tiết tài khoản người dùng.",
+        }
+
+    async def on_model_change(
+        self,
+        data: dict,
+        model: User,
+        is_created: bool,
+        request: Request,
+        session=None,
+    ) -> None:
+        data["updated_at"] = utc_now()
+
+
+# ---------------------------------------------------------------------------
+# Trang Thống kê tổng quan (/admin/stats) - BaseView
+# ---------------------------------------------------------------------------
+_ACTION_LABELS_VI: dict[str, str] = {
+    "impression": "Hiển thị",
+    "click": "Nhấn vào",
+    "detail_view": "Xem chi tiết",
+    "play": "Bấm phát",
+    "watch": "Xem",
+    "complete": "Xem hết",
+    "like": "Thích",
+    "add_to_list": "Thêm vào danh sách",
+    "skip": "Bỏ qua",
+    "not_interested": "Không quan tâm",
+    "dislike": "Không thích",
+    "watch_short": "Xem ngắn (<10 giây)",
+}
+
+_SIGNAL_LABELS_VI: dict[str, str] = {
+    "strong": "Tín hiệu dương mạnh",
+    "weak": "Tín hiệu dương yếu",
+    "neutral": "Trung tính",
+    "negative": "Tín hiệu âm",
+    "noise": "Nhiễu (xem ngắn < 10 giây)",
+}
+
+
+def _table_count(session, model) -> int:
+    """Đếm số dòng của bảng, trả 0 nếu bảng rỗng/không có dòng."""
+    return int(session.scalar(select(func.count()).select_from(model)) or 0)
+
+
+def _pct(count: int, total: int) -> float:
+    """Tỷ lệ phần trăm (1 chữ số thập phân), an toàn khi tổng = 0."""
+    if total <= 0:
+        return 0.0
+    return round(count * 100.0 / total, 1)
+
+
+class StatsAdminView(BaseView):
+    """Trang Thống kê tổng quan của khu quản trị (chỉ đọc dữ liệu)."""
+
+    name = "Thống kê"
+    icon = "fa-solid fa-chart-pie"
+
+    @expose("/stats", methods=["GET"], identity="stats")
+    async def stats_page(self, request: Request) -> Response:
+        # Import muộn để tránh vòng lặp import khi khởi động app
+        from backend.services.inference_service import inference_service
+
+        session = get_session_factory()()
+        try:
+            # --- 1. KPI tổng quan ---
+            total_movies = _table_count(session, Movie)
+            total_users = _table_count(session, User)
+            total_impressions = _table_count(session, Impression)
+            total_interactions = _table_count(session, Interaction)
+
+            # --- 2. Top 10 phim được tương tác nhiều nhất ---
+            interaction_count = func.count(Interaction.id)
+            watches_expr = func.sum(
+                case((Interaction.action.in_(["watch", "complete"]), 1), else_=0)
+            )
+            likes_expr = func.sum(
+                case((Interaction.action == "like", 1), else_=0)
+            )
+            top_rows = session.execute(
+                select(
+                    Interaction.movie_id,
+                    Movie.title,
+                    interaction_count.label("total"),
+                    watches_expr.label("watches"),
+                    likes_expr.label("likes"),
+                    func.avg(Interaction.rating).label("avg_rating"),
+                )
+                .join(Movie, Movie.movie_id == Interaction.movie_id, isouter=True)
+                .group_by(Interaction.movie_id, Movie.title)
+                .order_by(interaction_count.desc(), Interaction.movie_id.asc())
+                .limit(10)
+            ).all()
+            top_movies = [
+                {
+                    "movie_id": row.movie_id,
+                    "title": row.title or f"(Phim #{row.movie_id} không có trong kho)",
+                    "total": int(row.total or 0),
+                    "watches": int(row.watches or 0),
+                    "likes": int(row.likes or 0),
+                    "avg_rating": (
+                        round(float(row.avg_rating), 2)
+                        if row.avg_rating is not None
+                        else None
+                    ),
+                }
+                for row in top_rows
+            ]
+
+            # --- 3. Phân bố hành vi (action) và loại tín hiệu (signal_type) ---
+            action_rows = session.execute(
+                select(Interaction.action, func.count(Interaction.id))
+                .group_by(Interaction.action)
+                .order_by(func.count(Interaction.id).desc())
+            ).all()
+            actions = [
+                {
+                    "key": key,
+                    "label": _ACTION_LABELS_VI.get(key, key),
+                    "count": int(count or 0),
+                    "pct": _pct(int(count or 0), total_interactions),
+                }
+                for key, count in action_rows
+            ]
+
+            signal_rows = session.execute(
+                select(Interaction.signal_type, func.count(Interaction.id))
+                .group_by(Interaction.signal_type)
+                .order_by(func.count(Interaction.id).desc())
+            ).all()
+            signals = [
+                {
+                    "key": key,
+                    "label": _SIGNAL_LABELS_VI.get(key, key),
+                    "count": int(count or 0),
+                    "pct": _pct(int(count or 0), total_interactions),
+                }
+                for key, count in signal_rows
+            ]
+
+            # --- 4. Top 10 thể loại phổ biến (đọc genres_all, fallback genres) ---
+            genre_mix = Counter()
+            genre_rows = session.execute(
+                select(Movie.genres_all, Movie.genres)
+            ).all()
+            for genres_all, genres in genre_rows:
+                raw = _clean_text(genres_all) or _clean_text(genres)
+                if not raw:
+                    continue
+                for part in raw.replace(",", "|").split("|"):
+                    name = part.strip()
+                    if name:
+                        genre_mix[name] += 1
+            total_genre_tags = sum(genre_mix.values())
+            top_genres = [
+                {
+                    "name": name,
+                    "label": _translate_genres(name),
+                    "count": count,
+                    "pct": _pct(count, total_genre_tags),
+                }
+                for name, count in sorted(
+                    genre_mix.items(), key=lambda item: (-item[1], item[0])
+                )[:10]
+            ]
+        finally:
+            session.close()
+
+        context = {
+            "title": "Thống kê tổng quan",
+            "subtitle": "Số liệu hiện tại của kho phim, người dùng và tín hiệu hành vi",
+            "total_movies": total_movies,
+            "total_users": total_users,
+            "total_impressions": total_impressions,
+            "total_interactions": total_interactions,
+            "active_version": inference_service.active_version,
+            "top_movies": top_movies,
+            "actions": actions,
+            "signals": signals,
+            "top_genres": top_genres,
+        }
+        return await self.templates.TemplateResponse(
+            request, "admin_stats.html", context
+        )
+
+
+# ---------------------------------------------------------------------------
+# Lưu nháp phim (trang tạo/sửa phim)
+# ---------------------------------------------------------------------------
+# Các trường biểu mẫu phim được lưu nguyên dạng chuỗi trong nháp
+_DRAFT_FIELDS: list[str] = [
+    "movie_id",
+    "title",
+    "genres",
+    "tmdb_id",
+    "keywords",
+    "overview",
+    "director",
+    "cast",
+    "runtime",
+    "adult",
+    "imdb_id",
+    "year",
+    "tmdb_genres",
+    "genres_all",
+    "tags_text",
+    "popularity",
+    "vote_average",
+    "vote_count",
+    "poster_path",
+    "tmdb_matched",
+]
+
+
+def _draft_context(request: Request, source: str) -> dict[str, object]:
+    """Nếu URL có `?draft_id=...` thì nạp bản nháp để điền sẵn biểu mẫu."""
+    draft_id = _clean_int(request.query_params.get("draft_id"))
+    if not draft_id:
+        return {}
+    db_session = get_session_factory()()
+    try:
+        draft = db_session.get(MovieDraft, draft_id)
+        if draft is None or draft.source != source:
+            return {}
+        payload = draft.payload or {}
+        # escape `</` để nhúng an toàn vào thẻ <script type="application/json">
+        draft_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+        return {
+            "draft_id": int(draft.draft_id),
+            "draft_json": draft_json,
+            "draft_banner": (
+                f"Đang nhập tiếp bản nháp #{int(draft.draft_id)}. "
+                "Bấm 'Lưu' để đưa vào kho phim, hoặc 'Huỷ' để quay lại danh sách."
+            ),
+        }
+    finally:
+        db_session.close()
+
+
+def _next_movie_id() -> int:
+    """Mã phim kế tiếp = mã lớn nhất trong `movies` và nháp thêm mới + 1.
+
+    Tính cả mã trong nháp để mỗi lần mở "Thêm phim mới" có mã riêng,
+    không ghi đè lên bản nháp đang có.
+    """
+    db_session = get_session_factory()()
+    try:
+        movie_max = db_session.scalar(select(func.max(Movie.movie_id)))
+        draft_max = db_session.scalar(
+            select(func.max(MovieDraft.movie_id)).where(MovieDraft.source == "create")
+        )
+        return int(max(movie_max or 0, draft_max or 0)) + 1
+    finally:
+        db_session.close()
+
+
+def _draft_rows() -> list[dict[str, object]]:
+    """Danh sách bản nháp để hiển thị ngay trong trang danh sách phim."""
+    db_session = get_session_factory()()
+    try:
+        drafts = db_session.scalars(
+            select(MovieDraft).order_by(MovieDraft.updated_at.desc())
+        ).all()
+        rows: list[dict[str, object]] = []
+        for draft in drafts:
+            payload = draft.payload or {}
+            rows.append(
+                {
+                    "draft_id": int(draft.draft_id),
+                    "source": draft.source,
+                    "movie_id": draft.movie_id,
+                    "title": _clean_text(payload.get("title")) or "(chưa có tiêu đề)",
+                    "admin_user": draft.admin_user,
+                    "updated_at": (
+                        draft.updated_at.strftime("%d/%m/%Y %H:%M")
+                        if draft.updated_at
+                        else ""
+                    ),
+                }
+            )
+        return rows
+    finally:
+        db_session.close()
+
+
+def _safe_admin_url(value: object) -> URL | None:
+    """Chỉ cho phép chuyển hướng về đường dẫn nội bộ `/admin...`."""
+    if not value:
+        return None
+    text = str(value).strip()
+    if not text.startswith("/admin") or text.startswith("//"):
+        return None
+    return URL(text)
+
+
+class DraftSaveView(BaseView):
+    """Nhận biểu mẫu phim và lưu thành bản nháp (không ghi vào bảng `movies`)."""
+
+    name = "Lưu nháp"
+    icon = ""
+
+    def is_visible(self, request: Request) -> bool:
+        return False
+
+    @expose("/movie/draft/save", methods=["POST"], identity="draft-save")
+    async def save_draft(self, request: Request) -> Response:
+        form = await request.form()
+        source = "edit" if str(form.get("draft_source") or "") == "edit" else "create"
+
+        payload: dict[str, str] = {}
+        for field in _DRAFT_FIELDS:
+            raw_value = form.get(field)
+            if field in ("adult", "tmdb_matched"):
+                # checkbox: có mặt trong form = đang tick
+                payload[field] = "true" if raw_value is not None else "false"
+            else:
+                payload[field] = "" if raw_value is None else str(raw_value).strip()
+
+        if source == "edit":
+            movie_id = _clean_int(form.get("draft_movie_id")) or _clean_int(payload.get("movie_id"))
+            if movie_id is not None:
+                payload["movie_id"] = str(movie_id)
+        else:
+            movie_id = _clean_int(payload.get("movie_id"))
+
+        draft_id = _clean_int(form.get("draft_id"))
+        admin_user = _admin_credentials()[0] or "admin"
+        now = utc_now()
+
+        db_session = get_session_factory()()
+        try:
+            draft: MovieDraft | None = (
+                db_session.get(MovieDraft, draft_id) if draft_id else None
+            )
+            if draft is None and movie_id is not None:
+                # Mỗi (loại, mã phim) chỉ giữ 1 bản nháp: lưu lại thì ghi đè bản cũ
+                draft = db_session.scalars(
+                    select(MovieDraft)
+                    .where(
+                        MovieDraft.source == source,
+                        MovieDraft.movie_id == movie_id,
+                    )
+                    .order_by(MovieDraft.updated_at.desc())
+                ).first()
+            if draft is None:
+                draft = MovieDraft(created_at=now)
+                db_session.add(draft)
+            draft.source = source
+            draft.movie_id = movie_id
+            draft.payload = payload
+            draft.admin_user = admin_user
+            draft.updated_at = now
+            db_session.commit()
+            db_session.refresh(draft)
+            saved_id = int(draft.draft_id)
+        finally:
+            db_session.close()
+
+        target = _safe_admin_url(form.get("draft_next")) or URL(
+            str(request.url_for("admin:list", identity="movie"))
+        )
+        target = target.remove_query_params("draft_id").include_query_params(
+            draft_id=saved_id
+        )
+        logger.info("A8: lưu bản nháp phim draft_id=%s source=%s movie_id=%s", saved_id, source, movie_id)
+        return RedirectResponse(str(target), status_code=303)
+
+
+class DraftDeleteView(BaseView):
+    """Xoá một bản nháp phim."""
+
+    name = "Xoá nháp"
+    icon = ""
+
+    def is_visible(self, request: Request) -> bool:
+        return False
+
+    @expose("/movie/draft/delete", methods=["POST"], identity="draft-delete")
+    async def delete_draft(self, request: Request) -> Response:
+        form = await request.form()
+        draft_id = _clean_int(form.get("draft_id"))
+        if draft_id:
+            db_session = get_session_factory()()
+            try:
+                draft = db_session.get(MovieDraft, draft_id)
+                if draft is not None:
+                    db_session.delete(draft)
+                    db_session.commit()
+            finally:
+                db_session.close()
+        target = _safe_admin_url(form.get("draft_next")) or URL(
+            str(request.url_for("admin:list", identity="movie"))
+        )
+        return RedirectResponse(str(target), status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# Gắn vào FastAPI
+# ---------------------------------------------------------------------------
+def setup_admin(app: FastAPI) -> Admin:
+    """Gắn khu quản trị SQLAdmin vào app tại `/admin`."""
+    _username, _password, secret_key = _admin_credentials()
+    if not secret_key:
+        # Vẫn tạo session key ngẫu nhiên để app khởi động được;
+        # AdminAuth chặn toàn bộ truy cập cho tới khi cấu hình đủ 3 biến.
+        logger.warning("A8: Thiếu ADMIN_SECRET_KEY trong .env - /admin đang bị chặn.")
+        secret_key = secrets.token_urlsafe(32)
+
+    admin = Admin(
+        app,
+        engine=get_engine(),
+        session_maker=get_session_factory(),
+        base_url="/admin",
+        title="CineMatch Admin",
+        templates_dir=str(ADMIN_TEMPLATES_DIR),
+        authentication_backend=AdminAuth(secret_key=secret_key),
+    )
+    # Đổi phần hiển thị sang tiếng Việt: gắn `_()`, `gettext`, `ngettext`, `vi_text`
+    # vào môi trường Jinja của SQLAdmin (không sửa thư viện gốc, không đổi dữ liệu).
+    env = admin.templates.env
+    env.globals["_"] = _vi_gettext
+    env.globals["gettext"] = _vi_gettext
+    env.globals["ngettext"] = _vi_ngettext
+    env.globals["vi_text"] = vi_text
+    # Thêm thư mục mẫu riêng của dự án (backend/templates) vào bộ nạp mẫu
+    project_templates_dir = str(Path(__file__).resolve().parent / "templates")
+    current_loader = env.loader
+    if isinstance(current_loader, ChoiceLoader):
+        env.loader = ChoiceLoader(
+            [*current_loader.loaders, FileSystemLoader(project_templates_dir)]
+        )
+    # Thống kê đặt đầu menu, sau đó Phim, Người dùng
+    admin.add_view(StatsAdminView)
+    admin.add_view(MovieAdmin)
+    admin.add_view(UserAdmin)
+    # Hai endpoint ẩn (không hiện trên menu) để lưu/xoá bản nháp
+    admin.add_view(DraftSaveView)
+    admin.add_view(DraftDeleteView)
+    return admin
