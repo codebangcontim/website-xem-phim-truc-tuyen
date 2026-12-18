@@ -68,7 +68,7 @@
     "Comedy": ["hài", "vui nhộn", "buồn cười", "giải trí", "comedy", "hài hước"],
     "Crime": ["hình sự", "tội phạm", "mafia", "cảnh sát", "crime", "trộm cắp"],
     "Documentary": ["tài liệu", "phim tài liệu", "documentary", "khám phá thực tế"],
-    "Drama": ["tâm lý", "chính kịch", "cảm động", "sâu sắc", "drama", "xúc động"],
+    "Drama": ["tình cảm gia đình", "tâm lý", "chính kịch", "cảm động", "sâu sắc", "drama", "xúc động", "cảm xúc"],
     "Fantasy": ["giả tưởng", "phép thuật", "thần thoại", "kỳ ảo", "fantasy"],
     "Horror": ["kinh dị", "ma quái", "rùng rợn", "ám ảnh", "horror"],
     "Musical": ["nhạc kịch", "ca nhạc", "âm nhạc", "musical"],
@@ -91,11 +91,11 @@
     "gia_dinh": ["Children", "Animation", "Comedy", "Adventure"]
   },
   "mood_keywords_vi": {
-    "vui": ["vui vẻ", "vui tươi", "cười", "hài nhẹ"],
+    "vui": ["vui vẻ", "vui tươi", "cười", "buồn cười", "hài nhẹ"],
     "nhe_nhang": ["nhẹ nhàng", "dễ xem", "êm dịu", "không căng thẳng"],
-    "buon_chua_lanh": ["buồn", "chữa lành", "ấm áp", "được an ủi", "tâm trạng tệ"],
+    "buon_chua_lanh": ["buồn", "buồn bã", "chữa lành", "ấm áp", "được an ủi", "tâm trạng tệ"],
     "thu_gian": ["thư giãn", "mệt", "stress", "xả stress", "đi làm về", "nghỉ ngơi"],
-    "kich_tinh": ["kịch tính", "hồi hộp", "căng thẳng", "đỡ buồn ngủ", "gay cấn", "mãn nhãn"],
+    "kich_tinh": ["kịch tính", "hồi hộp", "căng thẳng", "buồn ngủ", "đỡ buồn ngủ", "gay cấn", "mãn nhãn"],
     "lang_man": ["lãng mạn", "ngọt ngào", "hẹn hò", "tình yêu"],
     "suy_ngam": ["hack não", "suy ngẫm", "sâu sắc", "triết lý", "xoắn não"],
     "dem_khuya": ["đêm khuya", "rùng rợn", "sợ hãi", "kinh dị"],

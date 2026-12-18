@@ -1,10 +1,13 @@
 {% extends "sqladmin/layout.html" %}
-{% from 'sqladmin/_macros.html' import render_form_fields %}
+{% from 'sqladmin/_form.html' import admin_form with context %}
 {% block content %}
 <div class="col-12">
   <div class="card">
     <div class="card-header">
-      <h3 class="card-title">{{ _("Edit %(name)s", name=model_view.name) }}</h3>
+      <a class="btn btn-sm" href="{{ url_for('admin:list', identity=model_view.identity) }}{% if request.url.query %}?{{ request.url.query }}{% endif %}"><i class="fa-solid fa-arrow-left me-2"></i>Quay lại danh sách</a>
+      {% if model_view.identity == 'movie' %}
+      <a class="btn btn-sm ms-2" href="{{ web_url }}/movie/{{ obj.movie_id }}" target="_blank" rel="noreferrer"><i class="fa-solid fa-arrow-up-right-from-square me-2"></i>Xem trên web</a>
+      {% endif %}
     </div>
     <div class="card-body border-bottom py-3">
       {% block edit_form %}
@@ -25,35 +28,17 @@
           <i class="fa-solid fa-file-pen me-1"></i>{{ draft_banner }}
         </div>
         {% endif %}
-        <fieldset class="form-fieldset">
-          {{ render_form_fields(form, form_opts=form_opts, ajax_lookup_url=url_for('admin:ajax_lookup',
-          identity=model_view.identity)) }}
-        </fieldset>
-        <div class="row">
-          <div class="col-md-2">
-            <a href="{{ url_for('admin:list', identity=model_view.identity) }}{% if request.url.query %}?{{ request.url.query }}{% endif %}"
-              class="btn">
-              {{ _("Cancel") }}
-            </a>
-          </div>
-          <div class="col-md-6">
-            <div class="btn-group flex-wrap">
-              {% block submit_buttons_bottom %}
-              <input type="submit" name="save" value="{{ _('Save') }}" class="btn">
-              <input type="submit" name="save" value="{{ _('Save and continue editing') }}" class="btn">
-              {% if model_view.can_create and model_view.check_can_create(request) %}
-              {% if model_view.save_as %}
-              <input type="submit" name="save" value="{{ _('Save as new') }}" class="btn">
-              {% else %}
-              <input type="submit" name="save" value="{{ _('Save and add another') }}" class="btn">
-              {% endif %}
-              {% endif %}
-              <input type="submit" name="save_draft" value="Lưu nháp" class="btn"
-                formaction="{{ url_for('admin:view-draft-save') }}" formnovalidate
-                title="Lưu tạm bản nháp, chưa cập nhật kho phim">
-              {% endblock %}
-            </div>
-          </div>
+        {{ admin_form(form, model_view.identity, genre_options, poster_base) }}
+        <div class="fm-acts">
+          {% block submit_buttons_bottom %}
+          <button type="submit" name="save" value="{{ _('Save') }}" class="btn btn-primary">Lưu {{ model_view.name | lower }}</button>
+          <button type="submit" name="save" value="{{ _('Save and continue editing') }}" class="btn">Lưu và sửa tiếp</button>
+          {% if model_view.identity == 'movie' %}
+          <button type="submit" name="save_draft" value="Lưu nháp" class="btn" formaction="{{ url_for('admin:view-draft-save') }}" formnovalidate
+            title="Lưu tạm, chưa đưa vào kho phim">Lưu nháp</button>
+          {% endif %}
+          <a href="{{ url_for('admin:list', identity=model_view.identity) }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" class="btn btn-link ms-auto">{{ _("Cancel") }}</a>
+          {% endblock %}
         </div>
       </form>
       {% endblock %}

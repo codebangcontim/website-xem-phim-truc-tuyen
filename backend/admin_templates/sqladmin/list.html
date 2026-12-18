@@ -1,15 +1,30 @@
 {% extends "sqladmin/layout.html" %}
 {% block content %}
 <style>
-  /* Tiêu đề bộ lọc: tên dài tự xuống dòng, dấu ? luôn nằm cuối dòng */
-  .filter-title-row { min-width: 0; }
-  .filter-title-text {
-    white-space: normal;
-    overflow-wrap: anywhere;
-    line-height: 1.3;
-  }
-  .filter-title-icon { margin-top: 2px; }
-  .filter-form { min-width: 0; }
+  .ls-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .ls-search { position: relative; flex: 1 1 280px; max-width: 460px; }
+  .ls-search i { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: #8f8f8f; }
+  .ls-search .form-control { padding-left: 38px; }
+  .ls-bar .form-select { width: auto; }
+  .ls-panel { margin-top: 14px; padding-top: 16px; border-top: 1px solid var(--tblr-border-color);
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 14px 18px; align-items: end; }
+  .ls-panel[hidden] { display: none; }
+  .ls-field > label { display: block; margin-bottom: 5px; font-size: 14px; color: #b3b3b3; }
+  .ls-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .ls-table { margin: 0; }
+  .ls-table th { font-size: 13px !important; font-weight: 600; text-transform: none !important; letter-spacing: 0 !important; color: #b3b3b3 !important; white-space: nowrap; }
+  .ls-table th a { color: inherit; text-decoration: none; }
+  .ls-table th a:hover { color: #fff; }
+  .ls-table td { vertical-align: middle; }
+  .ls-table tbody tr:hover { background: rgba(255,255,255,.03); }
+  .ls-movie { display: flex; align-items: center; gap: 12px; min-width: 240px; text-decoration: none; }
+  .ls-movie img, .ls-movie .noimg { width: 38px; height: 57px; flex-shrink: 0; border-radius: 3px; object-fit: cover; background: #2a2a2a; }
+  .ls-movie b { display: block; font-weight: 600; color: #fff; }
+  .ls-movie:hover b { text-decoration: underline; text-underline-offset: 3px; }
+  .ls-movie small { color: #b3b3b3; font-size: 13px; }
+  .ls-acts { display: flex; gap: 6px; justify-content: flex-end; white-space: nowrap; }
+  .ls-empty { padding: 48px 20px; text-align: center; color: #b3b3b3; }
+  #bulk[hidden] { display: none; }
 </style>
 {% set show_rows = can_list is not defined or can_list %}
 {% set can_delete_any = show_rows and model_view._can_delete_any(request) %}
@@ -18,16 +33,16 @@
   <div class="row">
     <div class="col-12">
       <div class="d-flex min-w-0">
-        <div class="flex-grow-1 me-2 min-w-0">
+        <div class="flex-grow-1 min-w-0">
           <div class="card">
             <div class="card-header">
-              <h3 class="card-title">{{ model_view.name_plural }}</h3>
+              <h2 class="card-title">{{ "{:,}".format(pagination.count).replace(",", ".") if show_rows else "" }} {{ model_view.name_plural | lower }}</h2>
               <div class="ms-auto">
                 {% block model_menu_bar %}
                 {% if model_view.can_export and model_view.check_can_export(request) %}
                 {% if model_view.export_types | length > 1 %}
                 <div class="ms-3 d-inline-block dropdown">
-                  <a href="#" class="btn btn-secondary dropdown-toggle" id="dropdownMenuButton1"
+                  <a href="#" class="btn dropdown-toggle" id="dropdownMenuButton1"
                     data-bs-toggle="dropdown" aria-expanded="false">
                     {{ _("Export") }}
                   </a>
@@ -115,7 +130,7 @@
                 {% if model_view.can_create and model_view.check_can_create(request) %}
                 <div class="ms-3 d-inline-block">
                   <a href="{{ url_for('admin:create', identity=model_view.identity) }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" class="btn btn-primary">
-                    + {{ _("New %(name)s", name=model_view.name) }}
+                    <i class="fa-solid fa-plus me-2"></i>Thêm {{ model_view.name | lower }}
                   </a>
                 </div>
                 {% endif %}
@@ -131,11 +146,11 @@
               {% if f_value and f_value != '__all' %}{% set ns_active.has = true %}{% endif %}
             {% endfor %}
             {% if ns_active.has %}
-            <div class="card-body border-bottom py-2 bg-light">
+            <div class="card-body border-bottom py-2">
               <div class="d-flex flex-wrap align-items-center gap-2">
                 <span class="text-muted small me-1"><i class="fa-solid fa-filter me-1"></i>Đang lọc theo:</span>
                 {% if request.query_params.get('search') %}
-                <a class="badge bg-blue-lt text-blue fs-5 text-decoration-none"
+                <a class="badge bg-secondary-lt fs-5 text-decoration-none"
                   href="{{ request.url.remove_query_params('search').remove_query_params('page') }}"
                   title="Bấm để bỏ tìm kiếm này">
                   Tìm kiếm: {{ request.query_params.get('search') }}
@@ -157,6 +172,9 @@
                       {% for v_key, v_label in filter.values %}
                         {% if v_key == f_value %}{% set ns_val.label = v_label %}{% endif %}
                       {% endfor %}
+                    {% elif filter.parameter_name == 'genres_all' %}
+                      {% set ns_op.label = '' %}
+                      {% for v_key, v_label in genre_options if v_key == f_value %}{% set ns_val.label = v_label %}{% endfor %}
                     {% elif f_value == 'true' %}
                       {% set ns_val.label = 'Có' %}
                     {% elif f_value == 'false' %}
@@ -164,7 +182,7 @@
                     {% endif %}
                     {% set remove_url = request.url.remove_query_params(filter.parameter_name).remove_query_params('page') %}
                     {% if filter.has_operator %}{% set remove_url = remove_url.remove_query_params(filter.parameter_name + '_op') %}{% endif %}
-                    <a class="badge bg-blue-lt text-blue fs-5 text-decoration-none" href="{{ remove_url }}"
+                    <a class="badge bg-secondary-lt fs-5 text-decoration-none" href="{{ remove_url }}"
                       title="Bấm để bỏ lọc này">
                       {% if filter.icon is defined and filter.icon %}<i class="{{ filter.icon }} me-1"></i>{% endif %}
                       {{ filter.title }}:{% if ns_op.label %} {{ ns_op.label }}{% endif %} {{ ns_val.label }}
@@ -192,149 +210,134 @@
               </div>
               {% endblock %}
               {% else %}
-              <div class="d-flex justify-content-between">
-                <div class="dropdown col-4">
-                  <button {% if not can_delete_any and not list_actions %} disabled {%
-                    endif %} class="btn btn-light dropdown-toggle" type="button" id="dropdownMenuButton"
-                    data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                    {{ _("Actions") }}
-                  </button>
-                  {% if can_delete_any or list_actions %}
-                  <div class="dropdown-menu" aria-labelledby="dropdownMenuButton">
-                    {% if can_delete_any %}
-                    <a class="dropdown-item" id="action-delete" href="#" data-name="{{ model_view.name }}"
-                      data-url="{{ url_for('admin:delete', identity=model_view.identity) }}" data-bs-toggle="modal"
-                      data-bs-target="#modal-delete">{{ _("Delete selected items") }}</a>
-                    {% endif %}
-                    {% for custom_action, label in list_actions.items() %}
-                    {% if custom_action in model_view._custom_actions_confirmation %}
-                    <a class="dropdown-item" id="action-customconfirm-{{ custom_action }}" href="#"
-                      data-bs-toggle="modal" data-bs-target="#modal-confirmation-{{ custom_action }}">
-                      {{ label }}
-                    </a>
-                    {% else %}
-                    <a class="dropdown-item" id="action-custom-{{ custom_action }}" href="#"
-                      data-url="{{ model_view._url_for_action(request, custom_action) }}"
-                      data-action-method="{{ model_view._custom_actions_methods[custom_action] }}">
-                      {{ label }}
-                    </a>
-                    {% endif %}
+              {% set filters = model_view.get_filters() %}
+              {% set params = request.query_params %}
+              {% set ns_f = namespace(count=0) %}
+              {% for f in filters if f.parameter_name != 'genres_all' and params.get(f.parameter_name) %}{% set ns_f.count = ns_f.count + 1 %}{% endfor %}
+              <form id="list-form" method="get" action="{{ url_for('admin:list', identity=model_view.identity) }}">
+                {% for key in ('sortBy', 'sort', 'pageSize') if params.get(key) %}
+                <input type="hidden" name="{{ key }}" value="{{ params.get(key) }}">
+                {% endfor %}
+                <div class="ls-bar">
+                  <div class="ls-search">
+                    <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                    <input type="search" name="search" class="form-control" value="{{ params.get('search', '') }}"
+                      aria-label="Tìm kiếm" placeholder="{{ 'Tên phim, đạo diễn, từ khoá...' if model_view.identity == 'movie' else 'Tên đăng nhập, họ tên, email...' }}">
+                  </div>
+                  {% if model_view.identity == 'movie' %}
+                  <input type="hidden" name="genres_all_op" value="contains">
+                  <select name="genres_all" class="form-select" aria-label="Thể loại" data-auto>
+                    <option value="">Mọi thể loại</option>
+                    {% for value, label in genre_options %}
+                    <option value="{{ value }}" {% if params.get('genres_all') == value %}selected{% endif %}>{{ label }}</option>
                     {% endfor %}
-                  </div>
+                  </select>
                   {% endif %}
-                </div>
-                {% if model_view.column_searchable_list %}
-                <div class="col-md-4 text-muted">
-                  <div class="input-group">
-                    <input id="search-input" type="text" class="form-control"
-                      data-search-auto-submit="{{ 'true' if model_view.search_auto_submit else 'false' }}"
-                      placeholder="{{ _('Search') }}: {{ model_view.search_placeholder() }}"
-                      value="{{ request.query_params.get('search', '') }}">
-                    <button id="search-button" class="btn" type="button">{{ _("Search") }}</button>
-                    <button id="search-reset" class="btn" type="button" {% if not request.query_params.get('search')
-                      %}disabled{% endif %}><i class="fa-solid fa-times"></i></button>
+                  <button type="button" class="btn" id="toggle-filters" aria-expanded="{{ 'true' if ns_f.count else 'false' }}" aria-controls="filter-panel">
+                    <i class="fa-solid fa-sliders me-2"></i>Lọc thêm{% if ns_f.count %} ({{ ns_f.count }}){% endif %}
+                  </button>
+                  <button type="submit" class="btn btn-primary">Tìm</button>
+                  <div id="bulk" class="ms-auto" hidden>
+                    {% if can_delete_any %}
+                    <a class="btn btn-outline-danger" id="action-delete" href="#" data-name="{{ model_view.name }}"
+                      data-url="{{ url_for('admin:delete', identity=model_view.identity) }}" data-bs-toggle="modal"
+                      data-bs-target="#modal-delete"><i class="fa-solid fa-trash me-2"></i>Xoá <span id="bulk-count" class="mx-1">0</span> mục đã chọn</a>
+                    {% endif %}
                   </div>
                 </div>
-                {% endif %}
-              </div>
+                <div class="ls-panel" id="filter-panel" {% if not ns_f.count %}hidden{% endif %}>
+                  {% for f in filters if f.parameter_name != 'genres_all' %}
+                  {% set current = params.get(f.parameter_name, '') %}
+                  <div class="ls-field">
+                    <label for="f-{{ f.parameter_name }}">{{ f.title }}</label>
+                    {% if f.has_operator %}
+                    {% set options = f.get_operation_options_for_model(model_view.model) %}
+                    <div class="ls-pair">
+                      <select name="{{ f.parameter_name }}_op" class="form-select" aria-label="{{ f.title }}: cách so sánh">
+                        {% for value, label in options %}
+                        <option value="{{ value }}" {% if params.get(f.parameter_name + '_op') == value %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                      </select>
+                      <input id="f-{{ f.parameter_name }}" name="{{ f.parameter_name }}" class="form-control" value="{{ current }}" placeholder="{{ f.placeholder | replace('Nhập ', '') }}">
+                    </div>
+                    {% else %}
+                    <select id="f-{{ f.parameter_name }}" name="{{ f.parameter_name }}" class="form-select w-100">
+                      {% for value, label in f.lookups(request, model_view.model, model_view._run_arbitrary_query) %}
+                      <option value="{{ '' if value in ('all', '__all') else value }}" {% if current == value %}selected{% endif %}>{{ label }}</option>
+                      {% endfor %}
+                    </select>
+                    {% endif %}
+                  </div>
+                  {% endfor %}
+                </div>
+              </form>
               {% endif %}
             </div>
             {% if show_rows %}
             {% block model_list_table %}
+            {% set params = request.query_params %}
             <div class="table-responsive">
-              <table class="table card-table table-vcenter text-nowrap">
+              <table class="table card-table ls-table">
                 <thead>
                   <tr>
-                    <th class="w-1"><input class="form-check-input m-0 align-middle" type="checkbox"
-                        aria-label="{{ _('Select all') }}" id="select-all"></th>
-                    <th class="w-1"></th>
+                    <th class="w-1"><input class="form-check-input m-0 align-middle" type="checkbox" aria-label="Chọn tất cả" id="select-all"></th>
                     {% for name in model_view._list_prop_names %}
                     {% set label = model_view._column_labels.get(name, name) %}
-                    <th>
+                    {% set sorted = params.get("sortBy") == name %}
+                    <th {% if sorted %}aria-sort="{{ 'ascending' if params.get('sort') == 'asc' else 'descending' }}"{% endif %}>
                       {% if name in model_view._sort_fields %}
-                      {% if request.query_params.get("sortBy") == name and request.query_params.get("sort") == "asc" %}
-                      <a href="{{ request.url.include_query_params(sort='desc') }}"><i class="fa-solid fa-arrow-up"></i>
-                        {{
-                        label }}</a>
-                      {% elif request.query_params.get("sortBy") == name and request.query_params.get("sort") == "desc"
-                      %}
-                      <a href="{{ request.url.include_query_params(sort='asc') }}"><i
-                          class="fa-solid fa-arrow-down"></i> {{ label
-                        }}</a>
-                      {% else %}
-                      <a href="{{ request.url.include_query_params(sortBy=name, sort='asc') }}">{{ label }}</a>
-                      {% endif %}
-                      {% else %}
-                      {{ label }}
-                      {% endif %}
+                      <a href="{{ request.url.include_query_params(sortBy=name, sort='desc' if sorted and params.get('sort') == 'asc' else 'asc') }}">{{ label }}
+                        <i class="fa-solid {{ ('fa-arrow-up' if params.get('sort') == 'asc' else 'fa-arrow-down') if sorted else 'fa-sort' }} ms-1" style="opacity: {{ 1 if sorted else 0.4 }}" aria-hidden="true"></i></a>
+                      {% else %}{{ label }}{% endif %}
                     </th>
                     {% endfor %}
+                    <th class="w-1"><span class="visually-hidden">Thao tác</span></th>
                   </tr>
                 </thead>
                 <tbody>
+                  {% set keep = '?' ~ request.url.query if request.url.query else '' %}
                   {% for row in pagination.rows %}
+                  {% set can_edit = model_view.check_can_edit(request, row) %}
+                  {% set edit_url = model_view._build_url_for('admin:edit', request, row) ~ keep %}
                   <tr>
                     <td>
                       <input type="hidden" value="{{ get_object_identifier(row) }}">
-                      <input class="form-check-input m-0 align-middle select-box" type="checkbox"
-                        aria-label="{{ _('Select item') }}">
-                    </td>
-                    <td class="text-end">
-                      {% if model_view.check_can_view_details(request, row) %}
-                      <a href="{{ model_view._build_url_for('admin:details', request, row) }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" data-bs-toggle="tooltip"
-                        data-bs-placement="top" title="{{ _('View') }}">
-                        <span class="me-1"><i class="fa-solid fa-eye"></i></span>
-                      </a>
-                      {% endif %}
-                      {% if model_view.check_can_edit(request, row) %}
-                      <a href="{{ model_view._build_url_for('admin:edit', request, row) }}{% if request.url.query %}?{{ request.url.query }}{% endif %}"
-                        data-bs-toggle="tooltip" data-bs-placement="top" title="{{ _('Edit') }}">
-                        <span class="me-1"><i class="fa-solid fa-pen-to-square"></i></span>
-                      </a>
-                      {% endif %}
-                      {% if model_view.check_can_delete(request, row) %}
-                      <a href="#" data-name="{{ model_view.name }}" data-pk="{{ get_object_identifier(row) }}"
-                        data-url="{{ model_view._url_for_delete(request, row) }}" data-bs-toggle="modal"
-                        data-bs-target="#modal-delete">
-                        <span data-bs-toggle="tooltip" data-bs-placement="top" title="{{ _('Delete') }}">
-                          <span class="me-1"><i class="fa-solid fa-trash"></i></span>
-                        </span>
-                      </a>
-                      {% endif %}
+                      <input class="form-check-input m-0 align-middle select-box" type="checkbox" aria-label="Chọn dòng này">
                     </td>
                     {% for name in model_view._list_prop_names %}
-                    {% set value, formatted_value = model_view.get_list_value(row, name, request) %}
-                    {% set render_as_link = name not in model_view._non_link_related_fields %}
-                    {% if name in model_view._relation_names %}
-                    {% if is_list( value ) %}
+                    {% set value, formatted = model_view.get_list_value(row, name, request) %}
+                    {% if loop.first %}
                     <td>
-                      {% for elem, formatted_elem in zip(value, formatted_value) %}
-                      {% if render_as_link and model_view.show_compact_lists %}
-                      <a href="{{ model_view._build_url_for('admin:details', request, elem) }}">({{ formatted_elem
-                        }})</a>
-                      {% elif model_view.show_compact_lists %}
-                      ({{ formatted_elem }})
-                      {% elif render_as_link %}
-                      <a href="{{ model_view._build_url_for('admin:details', request, elem) }}">{{ formatted_elem
-                        }}</a><br />
-                      {% else %}
-                      {{ formatted_elem }}<br />
-                      {% endif %}
-                      {% endfor %}
+                      <a class="ls-movie" href="{{ edit_url }}">
+                        {% if model_view.identity == 'movie' %}
+                        {% set poster = poster_url(row.poster_path) %}
+                        {% if poster %}<img src="{{ poster | replace('/w342', '/w92') }}" alt="" loading="lazy">{% else %}<span class="noimg"></span>{% endif %}
+                        <span><b>{{ formatted }}</b><small>Mã {{ row.movie_id }}{% if row.adult %} · 18+{% endif %}</small></span>
+                        {% else %}
+                        <span><b>{{ formatted }}</b>{% if row.full_name %}<small>{{ row.full_name }}</small>{% endif %}</span>
+                        {% endif %}
+                      </a>
                     </td>
                     {% else %}
-                    {% if render_as_link %}
-                    <td><a href="{{ model_view._url_for_details_with_prop(request, row, name) }}">{{ formatted_value
-                        }}</a></td>
-                    {% else %}
-                    <td>{{ formatted_value }}</td>
-                    {% endif %}
-                    {% endif %}
-                    {% else %}
-                    <td>{{ formatted_value }}</td>
+                    <td>{{ formatted if formatted not in (none, '') else '—' }}</td>
                     {% endif %}
                     {% endfor %}
+                    <td>
+                      <div class="ls-acts">
+                        {% if can_edit %}<a class="btn btn-sm" href="{{ edit_url }}"><i class="fa-solid fa-pen me-2"></i>Sửa</a>{% endif %}
+                        {% if model_view.identity == 'movie' %}
+                        <a class="btn btn-sm btn-icon" href="{{ web_url }}/movie/{{ row.movie_id }}" target="_blank" rel="noreferrer" title="Xem trên web" aria-label="Xem {{ row.title }} trên web"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>
+                        {% endif %}
+                        {% if model_view.check_can_delete(request, row) %}
+                        <a class="btn btn-sm btn-icon" href="#" data-name="{{ model_view.name }}" data-pk="{{ get_object_identifier(row) }}"
+                          data-url="{{ model_view._url_for_delete(request, row) }}" data-bs-toggle="modal" data-bs-target="#modal-delete"
+                          title="Xoá" aria-label="Xoá"><i class="fa-solid fa-trash"></i></a>
+                        {% endif %}
+                      </div>
+                    </td>
                   </tr>
+                  {% else %}
+                  <tr><td colspan="20" class="ls-empty">Không có kết quả nào khớp. Thử bỏ bớt điều kiện lọc.</td></tr>
                   {% endfor %}
                 </tbody>
               </table>
@@ -392,20 +395,6 @@
             {% endif %}
           </div>
         </div>
-        {% if show_rows and model_view.get_filters() %}
-        <div class="col-md-3 filter-sidebar-col">
-          <div id="filter-sidebar" class="card">
-            <div class="card-header">
-              <h3 class="card-title">{{ _("Filters") }}</h3>
-            </div>
-            <div class="card-body">
-              {% for filter in model_view.get_filters() %}
-              {% include filter.template %}
-              {% endfor %}
-            </div>
-          </div>
-        </div>
-        {% endif %}
       </div>
     </div>
   </div>
@@ -425,4 +414,41 @@
   {% endif %}
   {% endfor %}
 </div>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  var form = document.getElementById("list-form");
+  if (!form) return;
+  // Ô để trống thì không gửi, cho địa chỉ trang gọn và không lọc nhầm theo giá trị rỗng
+  form.addEventListener("submit", function () {
+    form.querySelectorAll("input, select").forEach(function (el) {
+      if (el.name.endsWith("_op")) {
+        var target = form.querySelector('[name="' + el.name.slice(0, -3) + '"]');
+        el.disabled = !target || !target.value.trim();
+      }
+    });
+    form.querySelectorAll("input, select").forEach(function (el) { if (!el.value.trim()) el.disabled = true; });
+  });
+  window.addEventListener("pageshow", function () {
+    form.querySelectorAll(":disabled").forEach(function (el) { el.disabled = false; });
+  });
+  form.querySelectorAll("[data-auto]").forEach(function (el) {
+    el.addEventListener("change", function () { form.requestSubmit(); });
+  });
+  var toggle = document.getElementById("toggle-filters"), panel = document.getElementById("filter-panel");
+  toggle.addEventListener("click", function () {
+    panel.hidden = !panel.hidden;
+    toggle.setAttribute("aria-expanded", String(!panel.hidden));
+  });
+  // Nút xoá hàng loạt chỉ hiện khi có dòng được chọn
+  var bulk = document.getElementById("bulk"), count = document.getElementById("bulk-count");
+  document.addEventListener("click", function (e) {
+    if (!e.target.matches(".select-box, #select-all") || !count) return;
+    setTimeout(function () {
+      var n = document.querySelectorAll(".select-box:checked").length;
+      bulk.hidden = n === 0;
+      count.textContent = n;
+    });
+  });
+});
+</script>
 {% endblock %}

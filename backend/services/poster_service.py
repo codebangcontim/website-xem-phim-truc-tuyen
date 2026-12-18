@@ -182,7 +182,7 @@ def resolve_posters_batch(movies: list[tuple[int | str, str]]) -> dict[str, str]
 
 
 def attach_posters_to_dicts(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    pairs = [(m.get("movie_id"), m.get("title", "")) for m in items if m.get("movie_id")]
+    pairs = [(m.get("movie_id"), m.get("title", "")) for m in items if m.get("movie_id") and not m.get("poster_url")]
     posters = resolve_posters_batch(pairs)
     for m in items:
         key = str(m.get("movie_id"))

@@ -58,6 +58,9 @@ def run_all_checks() -> None:
     assert report["feature_cols"] == FEATURE_COLS
 
     # 4. Kiểm tra API FastAPI trực tiếp (không làm ảnh hưởng DB thật)
+    from backend.auth.admin_session import require_admin_session
+
+    app.dependency_overrides[require_admin_session] = lambda: "kiem_thu_c"  # API này chỉ dành cho quản trị
     with TestClient(app) as client:
         r_report = client.get("/api/system/models/report")
         assert r_report.status_code == 200, f"HTTP {r_report.status_code}"

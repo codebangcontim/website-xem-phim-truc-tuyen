@@ -1,153 +1,37 @@
 {% extends "sqladmin/base.html" %}
-{% from 'sqladmin/_macros.html' import display_menu %}
+{% block head %}{% include "sqladmin/_theme.html" %}{% endblock %}
 {% block body %}
-<style>
-  /* Ghim nút Đăng xuất xuống cuối thanh menu bên trái */
-  .wrapper { min-height: 100vh; }
-  .navbar-vertical { align-items: stretch; }
-  .navbar-vertical > .container-fluid {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    min-height: 100%;
-  }
-  .navbar-vertical .logout-btn {
-    margin-top: auto;
-    margin-bottom: 1rem;
-    background-color: #d63939 !important;
-    border-color: #d63939 !important;
-    color: #fff !important;
-    font-weight: 600;
-  }
-  .navbar-vertical .logout-btn:hover,
-  .navbar-vertical .logout-btn:focus {
-    background-color: #b52d2d !important;
-    border-color: #b52d2d !important;
-    color: #fff !important;
-  }
-  /* Mục menu đang mở: nền đỏ, chữ trắng cho rõ */
-  .navbar-vertical .navbar-nav .nav-link {
-    border-radius: 6px;
-    padding: 0.5rem 0.75rem;
-    margin: 0.15rem 0.5rem;
-  }
-  .navbar-vertical .navbar-nav .nav-link.active {
-    background-color: #d63939 !important;
-    color: #fff !important;
-    font-weight: 600;
-  }
-  .navbar-vertical .navbar-nav .nav-link.active .nav-link-icon,
-  .navbar-vertical .navbar-nav .nav-link.active .nav-link-title {
-    color: #fff !important;
-  }
-  /* Tiêu đề trang và dòng mô tả: cẳng lề trái, không giãn chữ hay in hoa */
-  .page-header .row { width: 100%; }
-  .page-header .page-title {
-    margin: 0;
-    padding: 0;
-    display: block;
-    line-height: 1.3;
-  }
-  .page-header .page-pretitle {
-    margin: 0.2rem 0 0 0;
-    padding: 0;
-    text-transform: none;
-    letter-spacing: 0;
-    font-size: 0.85rem;
-    font-weight: 400;
-    line-height: 1.4;
-    color: #6c7a91;
-  }
-</style>
-<div class="wrapper">
-  <aside class="navbar navbar-expand-lg navbar-vertical navbar-expand-md navbar-dark" data-bs-theme="dark">
-    <div class="container-fluid">
-      <h1 class="navbar-brand navbar-brand-autodark">
-        <a href="{{ url_for('admin:index') }}">
-          {% if admin.logo_url %}
-          <img src="{{ admin.logo_url }}" width="{{ admin.logo_width }}" height="{{ admin.logo_height }}" alt="{{ admin.title }}" class="navbar-brand-logo" />
-          {% else %}
-          <h3>{{ admin.title }}</h3>
-          {% endif %}
-        </a>
-      </h1>
-      <nav class="navbar navbar-expand-sm shadow-none" id="navbar-menu"
-        data-sqladmin-menu="{{ admin.base_url }}">
-        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarSupportedContent"
-          aria-controls="navbarSupportedContent" aria-expanded="false" aria-label="Toggle navigation">
-          <span class="navbar-toggler-icon"></span>
-        </button>
-        <div class="collapse navbar-collapse" id="navbarSupportedContent">
-          {{ display_menu(admin._menu, request) }}
-        </div>
+{% set path = request.url.path %}
+<div class="ad-shell">
+  <aside class="ad-side">
+    <a class="ad-brand text-decoration-none" href="{{ url_for('admin:view-stats') }}"><b>CINEMATCH</b><span>Quản trị</span></a>
+    {# Menu này giống hệt menu của trang Hệ thống: frontend/src/layouts/AdminLayout.jsx #}
+    <nav class="ad-nav" aria-label="Menu quản trị">
+      {% for item in admin._menu.items if item.is_visible(request) and item.is_accessible(request) %}
+      <a href="{{ item.url(request) }}" {% if item.is_active(request) %}aria-current="page"{% endif %}><i class="{{ item.icon }}" aria-hidden="true"></i>{{ item.display_name }}</a>
+      {% endfor %}
+      <a href="{{ web_url }}/admin/system"><i class="fa-solid fa-microchip" aria-hidden="true"></i>Hệ thống AI</a>
+    </nav>
+    <div class="ad-foot">
+      <div class="ad-who">Đang đăng nhập: <b>{{ request.session.get("admin_user", "") }}</b></div>
+      <nav class="ad-nav" aria-label="Tài khoản">
+        <a href="{{ web_url }}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i>Về trang xem phim</a>
+        <a href="{{ url_for('admin:logout') }}"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>Đăng xuất</a>
       </nav>
-      {% if admin.authentication_backend %}
-      <a href="{{ request.url_for('admin:logout') }}" class="btn btn-secondary btn-icon logout-btn mx-2 px-2">
-        <span class="me-2">{{ _("Logout") }}</span>
-        <i class="fa fa-sign-out"></i>
-      </a>
-      {% endif %}
     </div>
   </aside>
-  <div class="page-wrapper">
-    {% block topbar %}
-    {% set show_switcher = i18n_config.language_switcher and i18n_config.language_switcher | length > 1 %}
-    {% if show_switcher %}
-    <header class="navbar navbar-expand-md d-print-none sticky-top shadow-sm" data-bs-theme="dark">
-      <div class="container-fluid">
-        {# Language switcher, aligned to the right. #}
-        <div class="navbar-nav flex-row ms-auto align-items-center gap-2" id="topbar-end">
-          <div class="nav-item dropdown">
-            <a href="#" class="btn btn-outline-light dropdown-toggle d-flex align-items-center px-3"
-              data-bs-toggle="dropdown" aria-expanded="false" title="{{ _('Language') }}">
-              <i class="fa fa-language me-2"></i>
-              <span>{{ get_locale_display_name(get_locale()) }}</span>
-            </a>
-            <div class="dropdown-menu dropdown-menu-end">
-              {% for code in i18n_config.language_switcher %}
-              <a class="dropdown-item {% if code == get_locale() %}active{% endif %}"
-                href="{{ request.url.include_query_params(lang=code) }}">
-                {{ get_locale_display_name(code) }}
-              </a>
-              {% endfor %}
-            </div>
-          </div>
-        </div>
-      </div>
+  <main class="ad-main">
+    {% block content_header %}
+    <header class="ad-head">
+      <h1>{{ title }}</h1>
+      {% if subtitle %}<p>{{ subtitle }}</p>{% endif %}
     </header>
-    {% endif %}
     {% endblock %}
-    <div class="container-fluid">
-      <div class="page-header d-print-none">
-        {% block content_header %}
-        <div class="row align-items-center">
-          <div class="col">
-            <h2 class="page-title">{{ title }}</h2>
-            <div class="page-pretitle">{{ subtitle }}</div>
-          </div>
-          <div class="col-auto ms-auto">
-            <a href="{{ request.url }}" class="btn btn-outline-secondary btn-sm reload-btn"
-              title="Tải lại trang" aria-label="Tải lại trang">
-              <i class="fa-solid fa-rotate-right"></i>
-            </a>
-          </div>
-        </div>
-        {% endblock %}
-      </div>
+    <div class="row row-cards">
+      {% block content %}{% endblock %}
     </div>
-    <div class="page-body flex-grow-1">
-      <div class="container-fluid">
-        <div class="row row-deck row-cards">
-          {% block content %} {% endblock %}
-          {% block flash %}
-          {% include 'sqladmin/flash.html' %}
-          {% endblock %}
-          {% block secret_modal %}
-          {% include 'sqladmin/secret_modal.html' %}
-          {% endblock %}
-        </div>
-      </div>
-    </div>
-  </div>
+    {% block flash %}{% include 'sqladmin/flash.html' %}{% endblock %}
+    {% block secret_modal %}{% include 'sqladmin/secret_modal.html' %}{% endblock %}
+  </main>
 </div>
 {% endblock %}

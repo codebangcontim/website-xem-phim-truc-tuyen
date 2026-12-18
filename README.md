@@ -56,26 +56,59 @@ Website-xemphimtructuyen/
 
 ## 3. Hướng dẫn cài đặt và chạy nhanh
 
-### Bước 1: Clone dự án & tạo môi trường ảo Python (3.11 – 3.13)
+Cần Python 3.11 – 3.13 và Node.js 20 trở lên. Các lệnh chạy trong PowerShell, tại thư mục gốc dự án.
+
+### Bước 1: Cài đặt
 ```powershell
 git clone https://github.com/codebangcontim/website-xem-phim-truc-tuyen.git
 cd website-xem-phim-truc-tuyen
-copy .env.example .env
 
+$env:PYTHONUTF8 = 1            # thiếu dòng này, pip trên Windows báo UnicodeDecodeError
 python -m venv .venv
 .\.venv\Scripts\pip install -r backend\requirements.txt
+.\.venv\Scripts\pip install -r requirements-ml.txt
+
+cd frontend; npm install; cd ..
 ```
 
-### Bước 2: Chạy pipeline Học máy & tái tạo thực nghiệm
+### Bước 2: Tạo file `.env` (bắt buộc để đăng ký / đăng nhập)
 ```powershell
-.\.venv\Scripts\python -m ml.run_all_c
+Copy-Item .env.example .env
+.\.venv\Scripts\python -c "import secrets; print(secrets.token_hex(32))"
 ```
+Dán chuỗi vừa in ra vào `JWT_SECRET_KEY`. Đặt thêm `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_SECRET_KEY` để mở khu quản trị.
+`GEMINI_API_KEY` để trống thì Chat AI vẫn chạy, chỉ dùng câu dẫn có sẵn.
 
-### Bước 3: Chạy dịch vụ Backend FastAPI
+### Bước 3: Chạy (mở hai cửa sổ PowerShell)
 ```powershell
 .\.venv\Scripts\python -m uvicorn backend.main:app --reload --port 8000
 ```
-* Mở tài liệu API tương tác (Swagger UI) tại: `http://localhost:8000/docs`
+```powershell
+cd frontend; npm run dev
+```
+Lần đầu chạy, backend tự tạo `cinematch.db` và nạp 9.734 phim.
+
+| Trang | Địa chỉ |
+| :--- | :--- |
+| Website người xem | `http://localhost:5173` |
+| Trang Hệ thống (phiên bản mô hình v1 → v4) | `http://localhost:5173/admin/system` |
+| Quản lý phim, người dùng (SQLAdmin) | `http://localhost:8000/admin` |
+| Tài liệu API | `http://localhost:8000/docs` |
+
+### Chạy kiểm thử
+```powershell
+.\.venv\Scripts\pip install pytest
+.\.venv\Scripts\python -m pytest tests -q          # phần B và các điểm nối A - B - C, dùng CSDL tạm
+.\.venv\Scripts\python -m tests.test_member_c       # phần C
+.\.venv\Scripts\python -m backend.auth.verify_auth  # đăng nhập (A)
+```
+
+### Tái tạo số liệu báo cáo
+```powershell
+.\.venv\Scripts\python -m ml.run_all_c              # C2 - C8: mô hình, bảng 5 phương pháp, phát lại v1 -> v4
+.\.venv\Scripts\python -m ml.eval_learning_curve_a6 # A6: đường cong học
+.\.venv\Scripts\python -m ml.eval_chat_b10          # B10: 20 câu hỏi chat
+```
 
 ---
 

@@ -32,13 +32,23 @@ from sqlalchemy import case, delete, func, select
 from starlette.datastructures import URL
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
-from wtforms import FloatField, PasswordField
+from wtforms import FloatField, PasswordField, SelectField
 
+from backend.auth.admin_session import (
+    FRONTEND_ORIGINS,
+    SESSION_COOKIE,
+    SESSION_MAX_AGE,
+    admin_credentials,
+    admin_name,
+    check_admin_login,
+    safe_next,
+)
 from backend.auth.security import hash_password
-
 from backend.db import database
 from backend.db.database import get_engine, get_session_factory
 from backend.db.models import Impression, Interaction, Movie, MovieDraft, User, utc_now
+from backend.services.catalog_service import TMDB_POSTER, poster_url
+from ml.context_rules import load_rules_config
 
 logger = logging.getLogger("cinematch.admin")
 
@@ -49,16 +59,6 @@ ADMIN_TEMPLATES_DIR = Path(__file__).resolve().parent / "admin_templates"
 # ---------------------------------------------------------------------------
 # Xác thực quản trị
 # ---------------------------------------------------------------------------
-def _admin_credentials() -> tuple[str, str, str]:
-    """Đọc bộ ba biến môi trường quản trị (đã nạp `.env` một lần)."""
-    database._load_dotenv_once()
-    return (
-        os.getenv("ADMIN_USERNAME", "").strip(),
-        os.getenv("ADMIN_PASSWORD", "").strip(),
-        os.getenv("ADMIN_SECRET_KEY", "").strip(),
-    )
-
-
 def _configuration_missing() -> Response:
     """Phản hồi 403 khi thiếu cấu hình quản trị (không mở `/admin` tự do)."""
     return PlainTextResponse(
@@ -82,10 +82,10 @@ def reset_admin_login_rate_limit() -> None:
 
 
 class AdminAuth(AuthenticationBackend):
-    """Đăng nhập `/admin` bằng tài khoản đặt trong `.env`; có rate-limit khi sai liên tiếp."""
+    """Đăng nhập khu quản trị (xem `backend/auth/admin_session.py`); có rate-limit khi sai liên tiếp."""
 
     async def login(self, request: Request) -> Response | bool:
-        username, password, secret_key = _admin_credentials()
+        username, password, secret_key = admin_credentials()
         if not username or not password or not secret_key:
             return _configuration_missing()
 
@@ -108,14 +108,14 @@ class AdminAuth(AuthenticationBackend):
             if record and record["locked_until"] and record["locked_until"] <= now:
                 _LOGIN_FAILURES.pop(rate_key, None)
 
-        # So sánh hằng thời gian cho cả hai trường; luôn so sánh đủ 2 lần
-        user_ok = secrets.compare_digest(given_username.encode("utf-8"), username.encode("utf-8"))
-        pass_ok = secrets.compare_digest(given_password.encode("utf-8"), password.encode("utf-8"))
-        if user_ok and pass_ok:
+        session = check_admin_login(given_username, given_password)
+        if session is not None:
             with _LOGIN_FAILURES_LOCK:
                 _LOGIN_FAILURES.pop(rate_key, None)
-            request.session["admin_user"] = username
-            return True
+            request.session.clear()
+            request.session.update(session)
+            target = safe_next(request.query_params.get("next"))
+            return RedirectResponse(target, status_code=302) if target else True
 
         with _LOGIN_FAILURES_LOCK:
             record = _LOGIN_FAILURES.get(rate_key) or {"count": 0.0, "locked_until": 0.0}
@@ -130,17 +130,12 @@ class AdminAuth(AuthenticationBackend):
         return True
 
     async def authenticate(self, request: Request) -> Response | bool:
-        username, password, secret_key = _admin_credentials()
+        username, password, secret_key = admin_credentials()
         # Thiếu bất kỳ biến nào -> chặn toàn bộ, kể cả khi đã có cookie cũ
         if not username or not password or not secret_key:
             return _configuration_missing()
 
-        session_user = request.session.get("admin_user")
-        if not session_user:
-            return False
-        return secrets.compare_digest(
-            str(session_user).encode("utf-8"), username.encode("utf-8")
-        )
+        return admin_name(request.session) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -225,6 +220,8 @@ GENRE_LABELS_VI: dict[str, str] = {
 }
 
 # Bản tra không phân biệt hoa/thường, bỏ khoảng trắng thừa
+# Tên thể loại trùng với web người xem (một nguồn: ml/context_rules.json)
+GENRE_LABELS_VI.update(load_rules_config()["genre_vi_names"])
 _GENRE_LOOKUP_VI: dict[str, str] = {k.casefold(): v for k, v in GENRE_LABELS_VI.items()}
 
 
@@ -453,14 +450,12 @@ class MovieAdmin(ModelView, model=Movie):
     form_include_pk = True
 
     column_list = [
-        Movie.movie_id,
-        Movie.title,
+        Movie.title,  # ô đầu gồm poster, tên và mã phim (xem list.html)
         Movie.year,
-        Movie.genres_all,
+        Movie.genres,
         Movie.director,
         Movie.runtime,
         Movie.vote_average,
-        Movie.updated_at,
     ]
     column_searchable_list = [
         Movie.title,
@@ -636,7 +631,7 @@ class MovieAdmin(ModelView, model=Movie):
     async def list_context(self, request: Request) -> dict[str, object]:
         return {
             "title": "Danh sách phim",
-            "subtitle": "Tìm kiếm, lọc, thêm, sửa hoặc xoá phim trong kho. Lưu hoặc xoá sẽ tự cập nhật chỉ mục TF-IDF.",
+            "subtitle": "Bấm vào tên phim để sửa. Thay đổi hiện trên web ngay sau khi lưu.",
             "drafts": _draft_rows(),
         }
 
@@ -649,7 +644,7 @@ class MovieAdmin(ModelView, model=Movie):
         back_query = urlencode(query_items)
         context: dict[str, object] = {
             "title": "Thêm phim mới",
-            "subtitle": "Nhập đầy đủ thông tin phim; mã phim được tự động điền tiếp theo mã lớn nhất hiện có (tính cả bản nháp). Lưu xong phim được thêm vào chỉ mục TF-IDF.",
+            "subtitle": "Chỉ bắt buộc tên phim. Điền thêm thể loại và tóm tắt thì phần Phim tương tự sẽ sát hơn.",
             "next_movie_id": _next_movie_id(),
             "back_url": str(request.url_for("admin:list", identity="movie"))
             + (f"?{back_query}" if back_query else ""),
@@ -660,7 +655,7 @@ class MovieAdmin(ModelView, model=Movie):
     async def edit_context(self, request: Request) -> dict[str, object]:
         context: dict[str, object] = {
             "title": "Sửa phim",
-            "subtitle": "Chỉnh sửa thông tin phim. Không đổi được mã phim; lưu xong chỉ mục TF-IDF được cập nhật tự động.",
+            "subtitle": "Thay đổi hiện trên web ngay sau khi lưu.",
         }
         context.update(_draft_context(request, "edit"))
         return context
@@ -688,6 +683,12 @@ class MovieAdmin(ModelView, model=Movie):
         # Đồng bộ thể loại khi một trong hai cột để trống
         genres = _clean_text(data.get("genres"))
         genres_all = _clean_text(data.get("genres_all"))
+        old_genres = _clean_text(getattr(model, "genres", None))
+        if not is_created and genres != old_genres and genres_all == _clean_text(model.genres_all):
+            # Chỉ đổi thể loại chính: cập nhật theo ở cột gộp (dùng cho TF-IDF và bộ lọc)
+            removed = set(old_genres.split("|")) - set(genres.split("|"))
+            merged = genres.split("|") + [g for g in genres_all.split("|") if g not in removed]
+            genres_all = data["genres_all"] = "|".join(dict.fromkeys(g for g in merged if g))
         if not genres and genres_all:
             data["genres"] = genres_all
         elif not genres_all and genres:
@@ -779,6 +780,9 @@ class MovieAdmin(ModelView, model=Movie):
 # ---------------------------------------------------------------------------
 # ModelView: Người dùng
 # ---------------------------------------------------------------------------
+_ROLE_LABELS_VI = {"user": "Người dùng", "admin": "Quản trị viên"}
+
+
 class UserAdmin(ModelView, model=User):
     """CRUD người dùng; tuyệt đối không hiển thị `hashed_password`."""
 
@@ -788,14 +792,19 @@ class UserAdmin(ModelView, model=User):
     page_size = 50
 
     column_list = [
-        User.user_id,
-        User.username,
+        User.username,  # ô đầu gồm tên đăng nhập và họ tên (xem list.html)
         User.email,
-        User.full_name,
         User.role,
         User.is_active,
         User.created_at,
     ]
+    column_formatters = {
+        User.role: lambda m, a: _ROLE_LABELS_VI.get(m.role, m.role),
+        User.is_active: lambda m, a: "Đang hoạt động" if m.is_active else "Đã khoá",
+        User.created_at: lambda m, a: m.created_at.strftime("%d/%m/%Y") if m.created_at else "",
+    }
+    form_overrides = {User.role: SelectField}
+    form_args = {"role": {"choices": [("user", "Người dùng"), ("admin", "Quản trị viên")]}}
     column_searchable_list = [User.username, User.email, User.full_name]
     column_filters = [
         ViStaticValuesFilter(
@@ -863,19 +872,19 @@ class UserAdmin(ModelView, model=User):
     async def list_context(self, request: Request) -> dict[str, object]:
         return {
             "title": "Danh sách người dùng",
-            "subtitle": "Quản lý tài khoản ứng dụng: vai trò và trạng thái hoạt động. Mật khẩu băm không hiển thị.",
+            "subtitle": "Bấm vào tên đăng nhập để đổi vai trò, đặt lại mật khẩu hoặc khoá tài khoản.",
         }
 
     async def create_context(self, request: Request) -> dict[str, object]:
         return {
             "title": "Thêm người dùng",
-            "subtitle": "Tạo tài khoản người dùng mới. Mật khẩu băm không nhập ở biểu mẫu này.",
+            "subtitle": "Tạo tài khoản xem phim hoặc tài khoản quản trị.",
         }
 
     async def edit_context(self, request: Request) -> dict[str, object]:
         return {
             "title": "Sửa người dùng",
-            "subtitle": "Sửa thông tin tài khoản. Không hiển thị hay sửa mật khẩu băm.",
+            "subtitle": "Đổi vai trò hoặc khoá tài khoản có hiệu lực ngay.",
         }
 
     async def details_context(self, request: Request) -> dict[str, object]:
@@ -1211,7 +1220,7 @@ class DraftSaveView(BaseView):
             movie_id = _clean_int(payload.get("movie_id"))
 
         draft_id = _clean_int(form.get("draft_id"))
-        admin_user = _admin_credentials()[0] or "admin"
+        admin_user = admin_credentials()[0] or "admin"
         now = utc_now()
 
         db_session = get_session_factory()()
@@ -1286,7 +1295,7 @@ class DraftDeleteView(BaseView):
 # ---------------------------------------------------------------------------
 def setup_admin(app: FastAPI) -> Admin:
     """Gắn khu quản trị SQLAdmin vào app tại `/admin`."""
-    _username, _password, secret_key = _admin_credentials()
+    _username, _password, secret_key = admin_credentials()
     if not secret_key:
         # Vẫn tạo session key ngẫu nhiên để app khởi động được;
         # AdminAuth chặn toàn bộ truy cập cho tới khi cấu hình đủ 3 biến.
@@ -1300,7 +1309,9 @@ def setup_admin(app: FastAPI) -> Admin:
         base_url="/admin",
         title="CineMatch Admin",
         templates_dir=str(ADMIN_TEMPLATES_DIR),
-        authentication_backend=AdminAuth(secret_key=secret_key),
+        authentication_backend=AdminAuth(
+            secret_key=secret_key, session_cookie=SESSION_COOKIE, max_age=SESSION_MAX_AGE, same_site="lax"
+        ),
     )
     # Đổi phần hiển thị sang tiếng Việt: gắn `_()`, `gettext`, `ngettext`, `vi_text`
     # vào môi trường Jinja của SQLAdmin (không sửa thư viện gốc, không đổi dữ liệu).
@@ -1309,6 +1320,10 @@ def setup_admin(app: FastAPI) -> Admin:
     env.globals["gettext"] = _vi_gettext
     env.globals["ngettext"] = _vi_ngettext
     env.globals["vi_text"] = vi_text
+    env.globals["web_url"] = FRONTEND_ORIGINS[0]
+    env.globals["poster_url"] = poster_url
+    env.globals["poster_base"] = TMDB_POSTER
+    env.globals["genre_options"] = list(load_rules_config()["genre_vi_names"].items())
     # Thêm thư mục mẫu riêng của dự án (backend/templates) vào bộ nạp mẫu
     project_templates_dir = str(Path(__file__).resolve().parent / "templates")
     current_loader = env.loader

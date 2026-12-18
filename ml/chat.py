@@ -20,7 +20,9 @@ import json
 import os
 import re
 import time
+import unicodedata
 from collections import defaultdict, deque
+from functools import lru_cache
 from typing import Any, Callable, Mapping, Sequence
 
 import requests
@@ -67,54 +69,149 @@ class ChatRateLimiter:
         return True, 0
 
 
+# Từ viết hoa hay đứng sau "phim" nhưng không phải tên phim
+_NOT_TITLES = {
+    "hàn", "hàn quốc", "mỹ", "pháp", "nhật", "nhật bản", "anh", "việt", "việt nam", "trung quốc",
+    "thái", "thái lan", "ấn độ", "âu mỹ", "hollywood", "disney", "pixar", "marvel", "ghibli", "noel",
+    "tết", "oscar", "imax", "netflix",
+}
+_STRICT_TIME = re.compile(r"(?<!\w)(dưới|không quá|tối đa|ít hơn|chỉ rảnh|chỉ có)(?!\w)")
+
+
+@lru_cache(maxsize=40000)
+def fold_text(text: Any) -> str:
+    """Chữ thường, bỏ dấu, bỏ ký tự đặc biệt để so tên phim."""
+    norm = unicodedata.normalize("NFD", str(text or "").lower().replace("đ", "d"))
+    norm = "".join(ch for ch in norm if unicodedata.category(ch) != "Mn")
+    return re.sub(r"[^a-z0-9]+", " ", norm).strip()
+
+
+@lru_cache(maxsize=20000)
+def _natural_title(title: Any) -> str:
+    """ "Matrix, The (1999)" -> "The Matrix" """
+    text = re.sub(r"\s+\(.*$", "", str(title or "")).strip()
+    match = re.match(r"^(.*), (The|A|An)$", text)
+    return f"{match.group(2)} {match.group(1)}" if match else text
+
+
+def match_keywords(text: str, keyword_map: Mapping[str, Sequence[str]]) -> dict[str, int]:
+    """
+    Khớp từ khoá theo NGUYÊN TỪ, cụm dài trước: "buồn ngủ" không còn bị hiểu là "buồn",
+    "Star Wars" không còn bị hiểu là "war". Trả về {nhãn: tổng số ký tự khớp}.
+    """
+    found: dict[str, int] = {}
+    pairs = sorted(
+        ((kw, label) for label, kws in keyword_map.items() for kw in kws),
+        key=lambda pair: len(pair[0]),
+        reverse=True,
+    )
+    matched: list[tuple[str, int, int]] = []
+    for kw, label in pairs:
+        for hit in re.finditer(rf"(?<!\w){re.escape(kw)}(?!\w)", text):
+            start, end = hit.span()
+            # Nằm trong một cụm dài hơn đã khớp thì bỏ; cùng cụm, khác nhãn thì vẫn nhận
+            if any(s <= start and end <= e and kw != k for k, s, e in matched):
+                continue
+            matched.append((kw, start, end))
+            found[label] = found.get(label, 0) + len(kw)
+    return found
+
+
+def _extract_reference(text: str) -> str | None:
+    """Tên phim người dùng nhắc: "giống X", "kiểu X" hoặc "phim Tên Viết Hoa"."""
+    match = re.search(
+        r"(?:giống|kiểu|tương tự|như)\s+(?:phim\s+)?([A-Za-z0-9À-ỹ:\-\'\s]{2,45})", text, flags=re.IGNORECASE
+    )
+    if match:
+        ref = re.split(
+            r"\s+(?:để|dưới|khoảng|tầm|không|nhưng|mà|với|xem|của|hoặc)\b",
+            match.group(1).strip(" .,?!\"'«»"),
+            maxsplit=1,
+            flags=re.IGNORECASE,
+        )[0].strip(" .,?!\"'«»")
+        # "phim tương tự tình cảm gia đình": toàn chữ thường tiếng Việt, không phải tên phim
+        is_name = any(ch.isupper() or ch.isdigit() for ch in ref) or ref.isascii()
+        if len(ref) >= 2 and is_name and ref.lower() not in _NOT_TITLES | {"phim", "vay"}:
+            return ref
+    upper = "A-ZĐÀ-ÖØ-ÞĂĨŨƠƯẠ-Ỹ"
+    for match in re.finditer(rf"[Pp]him\s+([{upper}][\w:\'\-]*(?:\s+[{upper}0-9][\w:\'\-]*)*)", text):
+        ref = match.group(1).strip(" :-")
+        # Dải Unicode tiếng Việt xen kẽ hoa / thường nên kiểm tra lại chữ đầu
+        if ref[:1].isupper() and len(ref) >= 2 and ref.lower() not in _NOT_TITLES:
+            return ref
+    return None
+
+
+def find_reference_movie(
+    reference: str | None, movies: Sequence[Mapping[str, Any]]
+) -> tuple[Mapping[str, Any] | None, bool]:
+    """
+    Tìm phim tham chiếu trong kho. Trả về (phim, đúng_tên). Không có đúng tên nhưng có phim cùng
+    loạt ("Avengers: Secret Wars" -> "The Avengers") thì trả phim đó với đúng_tên=False.
+    """
+    target = re.sub(r"^the ", "", fold_text(reference))
+    if not target:
+        return None, False
+
+    def popularity(m: Mapping[str, Any]) -> float:
+        return float(m.get("popularity_score") or 0.0)
+
+    series = re.sub(r"^the ", "", fold_text(re.split(r"[:\-–]", str(reference))[0]))
+    exact, starts, same_series = [], [], []
+    for m in movies:
+        title = re.sub(r"^the ", "", fold_text(_natural_title(m.get("title"))))
+        aliases = [re.sub(r"^the ", "", fold_text(a)) for a in re.findall(r"\(([^()]+)\)", str(m.get("title")))]
+        if title == target or target in aliases:
+            exact.append(m)
+        elif len(target) >= 5 and title.startswith(target + " "):
+            starts.append(m)
+        elif series != target and len(series) >= 5 and (title == series or title.startswith(series + " ")):
+            same_series.append(m)
+    if exact or starts:
+        return max(exact or starts, key=popularity), True
+    return (max(same_series, key=popularity), False) if same_series else (None, False)
+
+
 def extract_intent_rules(
     message: str,
     catalog_titles: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """
     Bộ tách ý định bằng luật từ khoá tiếng Việt/Anh (dùng khi không gọi LLM hoặc làm dự phòng).
-    Trả về: `genres`, `excluded_genres`, `mood`, `free_minutes`, `reference_movie`.
+    Trả về: `genres`, `excluded_genres`, `mood`, `free_minutes`, `strict_time`, `reference_movie`.
     """
     cfg = load_rules_config()
     text = (message or "").strip()
     lower = text.lower()
 
-    # 1. Tách thể loại loại trừ ("không phải kinh dị", "trừ kinh dị", "đừng gợi ý kinh dị")
-    excluded_genres: list[str] = []
+    # 1. Phim tham chiếu; bỏ tên phim khỏi câu để từ trong tên không bị hiểu là thể loại
+    reference_movie = _extract_reference(text)
+    if reference_movie is None and catalog_titles:
+        folded = f" {fold_text(text)} "
+        for title in catalog_titles:
+            clean = _natural_title(title)
+            # Tên một từ ("Speed", "Drama") dễ trùng từ thường nên chỉ nhận tên từ hai từ trở lên
+            if " " in clean and len(clean) >= 7 and f" {fold_text(clean)} " in folded:
+                reference_movie = clean
+                break
+    if reference_movie:
+        lower = lower.replace(reference_movie.lower(), " ")
+
+    # 2. Thể loại không muốn ("không phải kinh dị", "trừ kinh dị")
     genre_kw_map: dict[str, list[str]] = cfg.get("genre_keywords_vi", {})
-    neg_patterns = [r"không\s+phải\s+([^,\.;]+)", r"trừ\s+([^,\.;]+)", r"không\s+thích\s+([^,\.;]+)"]
-    neg_segments: list[str] = []
-    for pat in neg_patterns:
-        for match in re.finditer(pat, lower):
-            neg_segments.append(match.group(1))
+    negatives = re.findall(r"(?:không\s+phải|trừ|không\s+thích|đừng)\s+([^,\.;]+)", lower)
+    excluded = match_keywords(" , ".join(negatives), genre_kw_map)
+    positive_text = lower
+    for seg in negatives:
+        positive_text = positive_text.replace(seg, " ")
 
-    for genre, kws in genre_kw_map.items():
-        if any(any(kw in seg for kw in kws) for seg in neg_segments):
-            excluded_genres.append(genre)
+    # 3. Thể loại mong muốn và tâm trạng (tâm trạng nào khớp nhiều chữ nhất thì lấy)
+    wanted = match_keywords(positive_text, genre_kw_map)
+    moods = match_keywords(positive_text, cfg.get("mood_keywords_vi", {}))
+    mood = max(moods, key=lambda m: moods[m]) if moods else None
 
-    # 2. Tách thể loại mong muốn (loại trừ phần đã xuất hiện trong mệnh đề phủ định)
-    clean_for_pos = lower
-    for seg in neg_segments:
-        clean_for_pos = clean_for_pos.replace(seg, " ")
-
-    genres: list[str] = []
-    for genre, kws in genre_kw_map.items():
-        if genre in excluded_genres:
-            continue
-        if any(kw in clean_for_pos for kw in kws):
-            genres.append(genre)
-
-    # 3. Tách tâm trạng
-    mood: str | None = None
-    mood_kw_map: dict[str, list[str]] = cfg.get("mood_keywords_vi", {})
-    for canonical_mood, kws in mood_kw_map.items():
-        if any(kw in lower for kw in kws):
-            mood = canonical_mood
-            break
-
-    # 4. Tách thời gian rảnh (phút / tiếng)
+    # 4. Thời gian rảnh (phút / tiếng)
     free_minutes: float | None = None
-    # "1 tiếng rưỡi" / "1 giờ rưỡi" -> 90 phút
     m_half = re.search(r"(\d+)\s*(tiếng|giờ|h)\s*rưỡi", lower)
     m_hm = re.search(r"(\d+)\s*(tiếng|giờ|h)\s*(\d+)\s*(phút|p)?", lower)
     m_hours = re.search(r"(\d+(?:[\.,]\d+)?)\s*(tiếng|giờ|hour|hours)\b", lower)
@@ -126,42 +223,15 @@ def extract_intent_rules(
     elif m_mins:
         free_minutes = float(int(m_mins.group(1)))
     elif m_hours:
-        val = float(m_hours.group(1).replace(",", "."))
-        free_minutes = round(val * 60.0, 1)
-
-    # 5. Tách phim tham chiếu ("giống <Tên phim>", "kiểu <Tên phim>", "như <Tên phim>")
-    reference_movie: str | None = None
-    ref_match = re.search(
-        r"(?:giống|kiểu|tương tự|như)\s+(?:phim\s+)?([A-Za-z0-9À-ỹ:\-\'\s]{2,45})",
-        text,
-        flags=re.IGNORECASE,
-    )
-    if ref_match:
-        cand_ref = ref_match.group(1).strip(" .,?!\"'«»")
-        # Cắt bỏ cụm điều kiện phía sau nếu có
-        cand_ref = re.split(
-            r"\s+(?:để|dưới|khoảng|tầm|không|nhưng|mà|với|xem)\b",
-            cand_ref,
-            maxsplit=1,
-            flags=re.IGNORECASE,
-        )[0].strip(" .,?!\"'«»")
-        if len(cand_ref) >= 2 and cand_ref.lower() not in {"phim", "thế này", "vậy"}:
-            reference_movie = cand_ref
-
-    # Khớp đối chiếu nhanh với tiêu đề có sẵn trong kho nếu người dùng nhắc trực tiếp tên phim tiếng Anh
-    if reference_movie is None and catalog_titles:
-        for title in catalog_titles:
-            clean_t = re.sub(r"\s*\(\d{4}\)\s*$", "", title).strip()
-            if len(clean_t) >= 5 and clean_t.lower() in lower:
-                reference_movie = clean_t
-                break
+        free_minutes = round(float(m_hours.group(1).replace(",", ".")) * 60.0, 1)
 
     return {
-        "genres": genres,
-        "excluded_genres": excluded_genres,
+        "genres": [g for g in genre_kw_map if g in wanted and g not in excluded],
+        "excluded_genres": [g for g in genre_kw_map if g in excluded],
         "mood": mood,
         "mood_genres": resolve_mood_genres(mood),
         "free_minutes": free_minutes,
+        "strict_time": free_minutes is not None and bool(_STRICT_TIME.search(lower)),
         "reference_movie": reference_movie,
         "source": "rule_parser",
     }
@@ -300,6 +370,7 @@ def extract_intent(
         "mood": mood_val,
         "mood_genres": resolve_mood_genres(mood_val),
         "free_minutes": free_val,
+        "strict_time": bool(rule_intent.get("strict_time")) and free_val is not None,
         "reference_movie": str(ref_val).strip() if ref_val else None,
         "source": "llm",
     }
@@ -365,23 +436,52 @@ def _build_template_movie_description(movie: Mapping[str, Any]) -> str:
     return f"Thể loại: {g_vi}{rt_str}{reason_str}."
 
 
-def _build_fallback_reply(intent: Mapping[str, Any], count: int) -> str:
+def _build_fallback_reply(
+    intent: Mapping[str, Any], count: int, catalog: Sequence[Mapping[str, Any]] | None = None
+) -> str:
+    """Câu dẫn mẫu, nói rõ khi kho không có phim người dùng nhắc."""
     cfg = load_rules_config()
     parts: list[str] = []
-    if intent.get("mood"):
-        mood_label = cfg.get("mood_labels_vi", {}).get(intent["mood"], intent["mood"])
-        parts.append(f"tâm trạng {mood_label.lower()}")
     if intent.get("genres"):
-        g_names = ", ".join(translate_genre_vi(g) for g in intent["genres"][:3])
-        parts.append(f"thể loại {g_names}")
+        parts.append("thể loại " + ", ".join(translate_genre_vi(g).lower() for g in intent["genres"][:3]))
+    if intent.get("mood"):
+        label = cfg.get("mood_labels_vi", {}).get(intent["mood"], intent["mood"])
+        parts.append(f"tâm trạng {label.lower()}")
     if intent.get("free_minutes"):
-        parts.append(f"thời lượng khoảng {int(round(float(intent['free_minutes'])))} phút")
-    if intent.get("reference_movie"):
-        parts.append(f"tương tự «{intent['reference_movie']}»")
+        word = "tối đa" if intent.get("strict_time") else "khoảng"
+        parts.append(f"{word} {int(round(float(intent['free_minutes'])))} phút")
 
+    missing = ""
+    reference = intent.get("reference_movie")
+    if reference and catalog:
+        _, exact = find_reference_movie(reference, catalog)
+        if exact:
+            parts.append(f"giống «{reference}»")
+        else:
+            missing = f"Kho CineMatch chưa có phim «{reference}». "
+    if count == 0:
+        return missing + "Chưa tìm được phim hợp yêu cầu, bạn thử nói cách khác nhé."
     if parts:
-        return f"Dưới đây là {count} phim phù hợp nhất trong kho CineMatch theo yêu cầu ({'; '.join(parts)}), đã xếp hạng theo gu xem của bạn:"
-    return f"Dưới đây là {count} phim được xếp hạng cao nhất dành cho bạn trong kho CineMatch:"
+        return f"{missing}Đây là {count} phim theo yêu cầu của bạn: {'; '.join(parts)}."
+    return f"{missing}Đây là {count} phim được đánh giá cao trong kho CineMatch."
+
+
+def _genre_list(movie: Mapping[str, Any]) -> list[str]:
+    raw = movie.get("genres", [])
+    items = raw.split("|") if isinstance(raw, str) else raw or []
+    return [str(g).strip() for g in items if str(g).strip()]
+
+
+def _content_similarity(movie_id: int) -> dict[int, float]:
+    """Độ giống nội dung TF-IDF + Cosine (chỉ mục A3 trong `ml/content.py`), chuẩn hoá về 0-1."""
+    try:
+        from ml.content import similar
+
+        scores = {int(r["movie_id"]): float(r["score"]) for r in similar(int(movie_id), 400)}
+    except Exception:  # noqa: BLE001 - thiếu chỉ mục thì vẫn tìm theo thể loại
+        return {}
+    top = max(scores.values(), default=0.0)
+    return {mid: value / top for mid, value in scores.items()} if top > 0 else {}
 
 
 def search_catalog_fallback(
@@ -391,59 +491,65 @@ def search_catalog_fallback(
     top_n: int = 5,
 ) -> list[dict[str, Any]]:
     """
-    Bộ tìm kiếm nội bộ trong kho (dùng khi chạy độc lập hoặc trước khi nối `/chat/search` của A):
-    kết hợp đối chiếu phim tham chiếu, thể loại, tâm trạng, thời lượng và `context_rules.filter`.
+    Tìm phim trong kho theo ý định: luật ngữ cảnh -> thể loại người dùng nói ra là bắt buộc ->
+    chấm điểm theo thể loại, nội dung giống phim tham chiếu (TF-IDF), thời lượng, chất lượng.
     """
-    filtered = filter_with_context_rules(
+    explicit = set(intent.get("genres", []))
+    mood_genres = set(intent.get("mood_genres", []))
+    free_minutes = intent.get("free_minutes")
+    reference, _ = find_reference_movie(intent.get("reference_movie"), catalog_movies)
+    ref_id = int(reference["movie_id"]) if reference else None
+    ref_genres = set(_genre_list(reference)) if reference else set()
+    similarity = _content_similarity(ref_id) if ref_id is not None else {}
+
+    candidates = [m for m in catalog_movies if int(m["movie_id"]) != ref_id]
+    if intent.get("strict_time") and free_minutes:
+        # "dưới 2 tiếng" là giới hạn cứng, không cộng thêm phút dung sai
+        within = [m for m in candidates if m.get("runtime") and float(m["runtime"]) <= float(free_minutes)]
+        if len(within) >= top_n:
+            candidates = within
+    pool = filter_with_context_rules(
         user=user,
-        movies=catalog_movies,
+        movies=candidates,
         context={
-            "mood": intent.get("mood"),
+            # Đã nói rõ thể loại thì tâm trạng chỉ dùng để xếp hạng, không nới thể loại ra
+            "mood": None if explicit or ref_id is not None else intent.get("mood"),
             "preferred_genres": intent.get("genres", []),
             "excluded_genres": intent.get("excluded_genres", []),
-            "free_minutes": intent.get("free_minutes"),
+            "free_minutes": free_minutes,
         },
         min_results=top_n,
     )
+    if len(explicit) > 1:
+        all_match = [m for m in pool if explicit <= set(_genre_list(m))]
+        if len(all_match) >= top_n:
+            pool = all_match
 
-    target_genres = set(intent.get("genres", [])) | set(intent.get("mood_genres", []))
-    ref_movie = (intent.get("reference_movie") or "").strip().lower()
-    free_minutes = intent.get("free_minutes")
-
-    # Nếu có phim tham chiếu trong kho, lấy thêm thể loại của phim đó để tăng điểm tương đồng
-    ref_genres: set[str] = set()
-    ref_exact_id: int | None = None
-    if ref_movie:
-        for m in catalog_movies:
-            title_l = str(m.get("title", "")).lower()
-            if ref_movie in title_l:
-                raw_g = m.get("genres", [])
-                if isinstance(raw_g, str):
-                    ref_genres.update(g.strip() for g in raw_g.split("|") if g.strip())
-                else:
-                    ref_genres.update(str(g).strip() for g in raw_g if str(g).strip())
-                ref_exact_id = int(m.get("movie_id", m.get("id", -1)))
-                break
+    kids = {"Children", "Animation"}
+    wants_kids = bool(kids & (explicit | ref_genres)) or intent.get("mood") == "gia_dinh"
 
     def _score(m: Mapping[str, Any]) -> float:
-        mid = int(m.get("movie_id", m.get("id", -1)))
-        raw_g = m.get("genres", [])
-        g_set = (
-            {g.strip() for g in raw_g.split("|") if g.strip()}
-            if isinstance(raw_g, str)
-            else {str(g).strip() for g in raw_g if str(g).strip()}
-        )
-        g_match = (len(g_set & target_genres) / max(1, len(target_genres))) if target_genres else 0.0
-        ref_match = (len(g_set & ref_genres) / max(1, len(ref_genres))) if ref_genres else 0.0
-        dur_match = compute_duration_match(m.get("runtime"), free_minutes)
-        rating = float(m.get("bayesian_rating", m.get("score", m.get("rating", 3.5))) or 3.5)
-        pop = float(m.get("popularity_score", 0.0) or 0.0)
-        # Tránh đề xuất lại chính bộ phim tham chiếu người dùng vừa nhắc ("giống X")
-        same_penalty = -2.0 if (ref_exact_id is not None and mid == ref_exact_id) else 0.0
-        return 2.5 * g_match + 2.0 * ref_match + 0.8 * dur_match + 0.35 * rating + 0.25 * pop + same_penalty
+        genres = set(_genre_list(m))
+        score = 0.0
+        if explicit:
+            hit = len(genres & explicit)
+            score += 2.5 * hit / len(explicit) + 0.8 * hit / max(1, len(genres))
+        if mood_genres:
+            score += (0.6 if explicit else 2.0) * len(genres & mood_genres) / len(mood_genres)
+        if ref_id is not None:
+            score += 1.0 * len(genres & ref_genres) / max(1, len(genres | ref_genres))
+            score += 3.0 * similarity.get(int(m["movie_id"]), 0.0)
+        if not wants_kids and (explicit or intent.get("mood") in {"buon_chua_lanh", "lang_man"}) and genres & kids:
+            score -= 1.0
+        score += 0.8 * compute_duration_match(m.get("runtime"), free_minutes)
+        score += 0.6 * float(m.get("bayesian_rating", m.get("rating", 3.5)) or 3.5)
+        return score + 1.0 * float(m.get("popularity_score", 0.0) or 0.0)
 
-    ranked = sorted(filtered, key=_score, reverse=True)
-    return ranked[:top_n]
+    ranked = sorted(pool, key=_score, reverse=True)[:top_n]
+    for m in ranked:
+        if similarity.get(int(m["movie_id"]), 0.0) >= 0.3:
+            m["reason"] = f"nội dung gần với «{_natural_title(reference['title'])}»"
+    return ranked
 
 
 class CineMatchChatEngine:
@@ -487,7 +593,7 @@ class CineMatchChatEngine:
                 "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
             }
 
-        titles = [str(m.get("title", "")) for m in self.catalog_movies[:2000]] if self.catalog_movies else None
+        titles = [str(m.get("title", "")) for m in self.catalog_movies] if self.catalog_movies else None
 
         # Bước ①: Tách ý định
         intent = extract_intent(message, catalog_titles=titles, use_llm=use_llm)
@@ -509,7 +615,7 @@ class CineMatchChatEngine:
                     "title": m.get("title", ""),
                     "genres": m.get("genres", []),
                     "runtime": m.get("runtime"),
-                    "overview": str(m.get("overview") or "")[:300],
+                    "overview": str(m.get("overview") or m.get("overview_index") or "")[:300],
                 }
                 for m in retrieved
             ]
@@ -528,11 +634,14 @@ class CineMatchChatEngine:
         # Bước ④: Kiểm tra cứng movie_id (chặn 100% phim ngoài kho)
         reply_text, validated_cards, rejected_ids = validate_and_merge_chat_items(llm_payload, retrieved)
 
+        catalog_ids = {int(m["movie_id"]) for m in self.catalog_movies} if self.catalog_movies else None
+        in_catalog = sum(1 for m in validated_cards if catalog_ids is None or int(m["movie_id"]) in catalog_ids)
+
         # Bước ⑤: Dự phòng nếu API lỗi / chưa có key
         llm_used = llm_payload is not None and llm_error is None
         fallback_used = None if llm_used else (llm_error or "catalog_template_fallback")
         if not reply_text:
-            reply_text = _build_fallback_reply(intent, len(validated_cards))
+            reply_text = _build_fallback_reply(intent, len(validated_cards), self.catalog_movies)
 
         return {
             "ok": True,
@@ -540,7 +649,7 @@ class CineMatchChatEngine:
             "intent": intent,
             "movies": validated_cards,
             "rejected_out_of_catalog_ids": rejected_ids,
-            "in_catalog_rate": 1.0 if validated_cards else 1.0,
+            "in_catalog_rate": in_catalog / len(validated_cards) if validated_cards else 1.0,
             "llm_used": llm_used,
             "fallback_used": fallback_used,
             "privacy_notice": PRIVACY_NOTICE_VI,

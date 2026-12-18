@@ -2,46 +2,45 @@
 {% block content %}
 <style>
   /* Trang Thống kê: dải KPI chung 1 thẻ, các cột ngăn cách bởi đường kẻ mảnh */
-  .kpi-panel { border: 1px solid #e6e9ef; box-shadow: none; }
+  .kpi-panel { border: 1px solid rgba(255,255,255,.14); box-shadow: none; }
   .kpi-panel .card-body { padding: 0; }
   .kpi-item { padding: 1.15rem 1.5rem; }
   .kpi-label {
     display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem;
-    color: #6c7a91; font-size: 0.75rem; font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.03em; line-height: 1.4;
-    min-height: 2.8em;
+    color: #b3b3b3; font-size: 14px; font-weight: 500; line-height: 1.4;
+    
   }
-  .kpi-icon { color: #8a98ad; font-size: 0.8rem; margin-right: 0.15rem; }
-  .kpi-value { font-size: 1.9rem; font-weight: 600; line-height: 1.2; color: #1f2a3d; }
-  .kpi-value .sep { color: #9aa8bb; font-weight: 400; }
-  .kpi-unit { color: #6c7a91; font-size: 0.85rem; font-weight: 400; }
+  .kpi-icon { color: #b3b3b3; font-size: 0.8rem; margin-right: 0.15rem; }
+  .kpi-value { font-size: 1.9rem; font-weight: 600; line-height: 1.2; color: #ffffff; }
+  .kpi-value .sep { color: #b3b3b3; font-weight: 400; }
+  .kpi-unit { color: #b3b3b3; font-size: 0.85rem; font-weight: 400; }
   @media (min-width: 1200px) {
-    .kpi-item + .kpi-item { border-left: 1px solid #e9edf2; }
+    .kpi-item + .kpi-item { border-left: 1px solid rgba(255,255,255,.12); }
   }
   @media (max-width: 1199.98px) {
-    .kpi-item { border-top: 1px solid #e9edf2; }
+    .kpi-item { border-top: 1px solid rgba(255,255,255,.12); }
     .kpi-item:nth-child(1), .kpi-item:nth-child(2) { border-top: 0; }
-    .kpi-item:nth-child(even) { border-left: 1px solid #e9edf2; }
+    .kpi-item:nth-child(even) { border-left: 1px solid rgba(255,255,255,.12); }
   }
   @media (max-width: 575.98px) {
-    .kpi-item { border-left: 0 !important; border-top: 1px solid #e9edf2 !important; }
+    .kpi-item { border-left: 0 !important; border-top: 1px solid rgba(255,255,255,.12) !important; }
     .kpi-item:first-child { border-top: 0 !important; }
   }
-  .stat-section-icon { color: #6c7a91; font-size: 0.9rem; margin-right: 0.5rem; }
-  .stat-note { color: #6c7a91; font-size: 0.82rem; line-height: 1.5; }
+  .stat-section-icon { color: #b3b3b3; font-size: 0.9rem; margin-right: 0.5rem; }
+  .stat-note { color: #b3b3b3; font-size: 0.82rem; line-height: 1.5; }
   .bar-row { margin-bottom: 0.7rem; }
   .bar-row:last-of-type { margin-bottom: 0.25rem; }
   .bar-row .bar-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; font-size: 0.9rem; margin-bottom: 0.25rem; }
-  .bar-row .bar-head .bar-meta { color: #6c7a91; white-space: nowrap; }
-  .bar-meta b { color: #1f2a3d; font-weight: 600; }
-  .stat-progress { height: 6px; background-color: #eef1f5; border-radius: 999px; overflow: hidden; }
-  .stat-progress .progress-bar { background-color: #4c7dd9; border-radius: 999px; }
+  .bar-row .bar-head .bar-meta { color: #b3b3b3; white-space: nowrap; }
+  .bar-meta b { color: #ffffff; font-weight: 600; }
+  .stat-progress { height: 6px; background-color: rgba(255,255,255,.1); border-radius: 999px; overflow: hidden; }
+  .stat-progress .progress-bar { background-color: #e50914; border-radius: 999px; }
   .table-stats td, .table-stats th { vertical-align: middle; }
-  .table-stats thead th { color: #6c7a91; font-weight: 600; font-size: 0.82rem; text-transform: none; }
-  .table-stats .rank { color: #9aa8bb; font-weight: 600; width: 2rem; }
-  .table-stats .movie-sub { color: #6c7a91; font-size: 0.8rem; }
-  .alert-soft { background: #f6f8fb; border: 1px solid #e6e9ef; color: #51627a; }
-  .alert-soft i { color: #6c7a91; }
+  .table-stats thead th { color: #b3b3b3; font-weight: 600; font-size: 0.82rem; text-transform: none; }
+  .table-stats .rank { color: #b3b3b3; font-weight: 600; width: 2rem; }
+  .table-stats .movie-sub { color: #b3b3b3; font-size: 0.8rem; }
+  .alert-soft { background: #222; border: 1px solid rgba(255,255,255,.14); color: #e5e5e5; }
+  .alert-soft i { color: #b3b3b3; }
 </style>
 
 <div class="container-fluid">
@@ -51,15 +50,15 @@
       <div class="row g-0">
         <div class="col-sm-6 col-xl-3 kpi-item">
           <div class="kpi-label"><i class="fa-solid fa-film kpi-icon"></i>Tổng số phim trong kho</div>
-          <div class="kpi-value">{{ "{:,}".format(total_movies) }} <span class="kpi-unit">phim</span></div>
+          <div class="kpi-value">{{ "{:,}".format(total_movies).replace(",", ".") }} <span class="kpi-unit">phim</span></div>
         </div>
         <div class="col-sm-6 col-xl-3 kpi-item">
           <div class="kpi-label"><i class="fa-solid fa-user-group kpi-icon"></i>Người dùng đã đăng ký</div>
-          <div class="kpi-value">{{ "{:,}".format(total_users) }} <span class="kpi-unit">tài khoản</span></div>
+          <div class="kpi-value">{{ "{:,}".format(total_users).replace(",", ".") }} <span class="kpi-unit">tài khoản</span></div>
         </div>
         <div class="col-sm-6 col-xl-3 kpi-item">
           <div class="kpi-label"><i class="fa-solid fa-eye kpi-icon"></i>Lượt hiển thị / tương tác</div>
-          <div class="kpi-value">{{ "{:,}".format(total_impressions) }} <span class="sep">/</span> {{ "{:,}".format(total_interactions) }}</div>
+          <div class="kpi-value">{{ "{:,}".format(total_impressions).replace(",", ".") }} <span class="sep">/</span> {{ "{:,}".format(total_interactions).replace(",", ".") }}</div>
         </div>
         <div class="col-sm-6 col-xl-3 kpi-item">
           <div class="kpi-label">
@@ -106,9 +105,9 @@
                     <a href="{{ url_for('admin:details', identity='movie', pk=m.movie_id) }}">{{ m.title }}</a>
                     <div class="movie-sub">Mã phim: {{ m.movie_id }}</div>
                   </td>
-                  <td class="text-end fw-semibold">{{ "{:,}".format(m.total) }}</td>
-                  <td class="text-end">{{ "{:,}".format(m.watches) }}</td>
-                  <td class="text-end">{{ "{:,}".format(m.likes) }}</td>
+                  <td class="text-end fw-semibold">{{ "{:,}".format(m.total).replace(",", ".") }}</td>
+                  <td class="text-end">{{ "{:,}".format(m.watches).replace(",", ".") }}</td>
+                  <td class="text-end">{{ "{:,}".format(m.likes).replace(",", ".") }}</td>
                   <td class="text-end">
                     {% if m.avg_rating is not none %}{{ "%.2f"|format(m.avg_rating) }}{% else %}<span class="text-muted">—</span>{% endif %}
                   </td>
@@ -143,7 +142,7 @@
             <div class="bar-row">
               <div class="bar-head">
                 <span>{{ a.label }} <span class="text-muted">({{ a.key }})</span></span>
-                <span class="bar-meta"><b>{{ "{:,}".format(a.count) }}</b> · {{ a.pct }}%</span>
+                <span class="bar-meta"><b>{{ "{:,}".format(a.count).replace(",", ".") }}</b> · {{ a.pct }}%</span>
               </div>
               <div class="progress stat-progress">
                 <div class="progress-bar" role="progressbar" style="width: {{ a.pct }}%;" aria-valuenow="{{ a.pct }}" aria-valuemin="0" aria-valuemax="100"></div>
@@ -169,7 +168,7 @@
             <div class="bar-row">
               <div class="bar-head">
                 <span>{{ s.label }} <span class="text-muted">({{ s.key }})</span></span>
-                <span class="bar-meta"><b>{{ "{:,}".format(s.count) }}</b> · {{ s.pct }}%</span>
+                <span class="bar-meta"><b>{{ "{:,}".format(s.count).replace(",", ".") }}</b> · {{ s.pct }}%</span>
               </div>
               <div class="progress stat-progress">
                 <div class="progress-bar" role="progressbar" style="width: {{ s.pct }}%;" aria-valuenow="{{ s.pct }}" aria-valuemin="0" aria-valuemax="100"></div>
@@ -202,7 +201,7 @@
             <div class="bar-row">
               <div class="bar-head">
                 <span>{{ g.label }} <span class="text-muted">({{ g.name }})</span></span>
-                <span class="bar-meta"><b>{{ "{:,}".format(g.count) }}</b> phim · {{ g.pct }}%</span>
+                <span class="bar-meta"><b>{{ "{:,}".format(g.count).replace(",", ".") }}</b> phim · {{ g.pct }}%</span>
               </div>
               <div class="progress stat-progress">
                 <div class="progress-bar" role="progressbar" style="width: {{ g.pct }}%;" aria-valuenow="{{ g.pct }}" aria-valuemin="0" aria-valuemax="100"></div>
