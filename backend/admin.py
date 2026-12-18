@@ -17,6 +17,8 @@ import json
 import logging
 import os
 import secrets
+import threading
+import time
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urlencode
@@ -30,7 +32,9 @@ from sqlalchemy import case, delete, func, select
 from starlette.datastructures import URL
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
-from wtforms import FloatField
+from wtforms import FloatField, PasswordField
+
+from backend.auth.security import hash_password
 
 from backend.db import database
 from backend.db.database import get_engine, get_session_factory
@@ -64,8 +68,21 @@ def _configuration_missing() -> Response:
     )
 
 
+# Giới hạn đăng nhập sai liên tiếp cho /admin/login (trong bộ nhớ, theo IP + username)
+LOGIN_MAX_FAILURES = 5
+LOGIN_LOCK_SECONDS = 300
+_LOGIN_FAILURES: dict[tuple[str, str], dict[str, float]] = {}
+_LOGIN_FAILURES_LOCK = threading.Lock()
+
+
+def reset_admin_login_rate_limit() -> None:
+    """Xoá bộ đếm đăng nhập sai (dùng cho kiểm thử)."""
+    with _LOGIN_FAILURES_LOCK:
+        _LOGIN_FAILURES.clear()
+
+
 class AdminAuth(AuthenticationBackend):
-    """Đăng nhập `/admin` bằng tài khoản đặt trong `.env`."""
+    """Đăng nhập `/admin` bằng tài khoản đặt trong `.env`; có rate-limit khi sai liên tiếp."""
 
     async def login(self, request: Request) -> Response | bool:
         username, password, secret_key = _admin_credentials()
@@ -76,12 +93,36 @@ class AdminAuth(AuthenticationBackend):
         given_username = str(form.get("username") or "")
         given_password = str(form.get("password") or "")
 
+        client_ip = request.client.host if request.client else "unknown"
+        rate_key = (client_ip, given_username.strip().lower())
+        now = time.monotonic()
+        with _LOGIN_FAILURES_LOCK:
+            record = _LOGIN_FAILURES.get(rate_key)
+            if record and record["locked_until"] > now:
+                retry_after = max(1, int(record["locked_until"] - now))
+                return PlainTextResponse(
+                    f"Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau {retry_after} giây.",
+                    status_code=429,
+                    headers={"Retry-After": str(retry_after)},
+                )
+            if record and record["locked_until"] and record["locked_until"] <= now:
+                _LOGIN_FAILURES.pop(rate_key, None)
+
         # So sánh hằng thời gian cho cả hai trường; luôn so sánh đủ 2 lần
         user_ok = secrets.compare_digest(given_username.encode("utf-8"), username.encode("utf-8"))
         pass_ok = secrets.compare_digest(given_password.encode("utf-8"), password.encode("utf-8"))
         if user_ok and pass_ok:
+            with _LOGIN_FAILURES_LOCK:
+                _LOGIN_FAILURES.pop(rate_key, None)
             request.session["admin_user"] = username
             return True
+
+        with _LOGIN_FAILURES_LOCK:
+            record = _LOGIN_FAILURES.get(rate_key) or {"count": 0.0, "locked_until": 0.0}
+            record["count"] += 1
+            if record["count"] >= LOGIN_MAX_FAILURES:
+                record["locked_until"] = time.monotonic() + LOGIN_LOCK_SECONDS
+            _LOGIN_FAILURES[rate_key] = record
         return False
 
     async def logout(self, request: Request) -> Response | bool:
@@ -807,6 +848,18 @@ class UserAdmin(ModelView, model=User):
         "updated_at": "Cập nhật lúc",
     }
 
+    async def scaffold_form(self, rules=None):
+        """Thêm trường `password` (không map cột DB) vào form tạo/sửa người dùng."""
+        base_form = await super().scaffold_form(rules)
+        if hasattr(base_form, "password"):
+            return base_form
+
+        class _UserAdminForm(base_form):  # type: ignore[misc, valid-type]
+            password = PasswordField("Mật khẩu mới")
+
+        _UserAdminForm.__name__ = base_form.__name__
+        return _UserAdminForm
+
     async def list_context(self, request: Request) -> dict[str, object]:
         return {
             "title": "Danh sách người dùng",
@@ -838,6 +891,10 @@ class UserAdmin(ModelView, model=User):
         request: Request,
         session=None,
     ) -> None:
+        """Băm mật khẩu mới nếu có nhập; để trống khi sửa thì giữ nguyên hash cũ."""
+        new_password = data.pop("password", None)
+        if isinstance(new_password, str) and new_password.strip():
+            model.hashed_password = hash_password(new_password)
         data["updated_at"] = utc_now()
 
 

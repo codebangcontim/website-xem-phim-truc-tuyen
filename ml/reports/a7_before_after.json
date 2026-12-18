@@ -1,0 +1,491 @@
+{
+  "generated_at": "2026-12-18T02:23:56+00:00",
+  "note": "Chạy trên SQLite tạm; không ghi PostgreSQL thật, không sửa tfidf.pkl/ml/data.",
+  "user": {
+    "user_id": 611,
+    "username": "a7_demo_user"
+  },
+  "interactions": {
+    "impression_id": 1,
+    "ratings_5_0": [
+      {
+        "movie_id": 2959,
+        "action": "rating",
+        "signal_weight": 1.0
+      },
+      {
+        "movie_id": 260,
+        "action": "rating",
+        "signal_weight": 1.0
+      },
+      {
+        "movie_id": 1196,
+        "action": "rating",
+        "signal_weight": 1.0
+      },
+      {
+        "movie_id": 2571,
+        "action": "rating",
+        "signal_weight": 1.0
+      }
+    ],
+    "not_interested": {
+      "movie_id": 318,
+      "signal_weight": -1.5,
+      "exclude_from_recommendation": true
+    },
+    "short_watch": {
+      "movie_id": 858,
+      "watch_seconds": 5,
+      "action_after": "watch_short",
+      "signal_type": "noise",
+      "signal_weight": 0.0,
+      "result": "ignored_short_watch"
+    }
+  },
+  "before": {
+    "profile": {
+      "has_profile": false,
+      "interaction_count": 0,
+      "noise_count": 0,
+      "genre_affinities": [],
+      "excluded_movie_ids": [],
+      "top_influential_movies": []
+    },
+    "recommendation": {
+      "model_version": "v4",
+      "fallback_used": "popular_cold_start",
+      "items": [
+        {
+          "movie_id": 318,
+          "title": "Shawshank Redemption, The (1994)",
+          "genres": [
+            "Crime",
+            "Drama"
+          ],
+          "score": 4.3706,
+          "is_exploration": false,
+          "reason": "Phim thịnh hành được cộng đồng đánh giá cao"
+        },
+        {
+          "movie_id": 858,
+          "title": "Godfather, The (1972)",
+          "genres": [
+            "Crime",
+            "Drama"
+          ],
+          "score": 4.2406,
+          "is_exploration": false,
+          "reason": "Phim thịnh hành được cộng đồng đánh giá cao"
+        },
+        {
+          "movie_id": 2959,
+          "title": "Fight Club (1999)",
+          "genres": [
+            "Action",
+            "Crime",
+            "Drama",
+            "Thriller"
+          ],
+          "score": 4.2085,
+          "is_exploration": false,
+          "reason": "Phim thịnh hành được cộng đồng đánh giá cao"
+        },
+        {
+          "movie_id": 260,
+          "title": "Star Wars: Episode IV - A New Hope (1977)",
+          "genres": [
+            "Action",
+            "Adventure",
+            "Sci-Fi"
+          ],
+          "score": 4.1814,
+          "is_exploration": false,
+          "reason": "Phim thịnh hành được cộng đồng đánh giá cao"
+        },
+        {
+          "movie_id": 1196,
+          "title": "Star Wars: Episode V - The Empire Strikes Back (1980)",
+          "genres": [
+            "Action",
+            "Adventure",
+            "Sci-Fi"
+          ],
+          "score": 4.1822,
+          "is_exploration": false,
+          "reason": "Phim thịnh hành được cộng đồng đánh giá cao"
+        },
+        {
+          "movie_id": 2571,
+          "title": "Matrix, The (1999)",
+          "genres": [
+            "Action",
+            "Sci-Fi",
+            "Thriller"
+          ],
+          "score": 4.1589,
+          "is_exploration": false,
+          "reason": "Phim thịnh hành được cộng đồng đánh giá cao"
+        },
+        {
+          "movie_id": 296,
+          "title": "Pulp Fiction (1994)",
+          "genres": [
+            "Comedy",
+            "Crime",
+            "Drama",
+            "Thriller"
+          ],
+          "score": 4.1406,
+          "is_exploration": false,
+          "reason": "Phim thịnh hành được cộng đồng đánh giá cao"
+        },
+        {
+          "movie_id": 50,
+          "title": "Usual Suspects, The (1995)",
+          "genres": [
+            "Crime",
+            "Mystery",
+            "Thriller"
+          ],
+          "score": 4.1576,
+          "is_exploration": false,
+          "reason": "Phim thịnh hành được cộng đồng đánh giá cao"
+        },
+        {
+          "movie_id": 356,
+          "title": "Forrest Gump (1994)",
+          "genres": [
+            "Comedy",
+            "Drama",
+            "Romance",
+            "War"
+          ],
+          "score": 4.126,
+          "is_exploration": false,
+          "reason": "Phim thịnh hành được cộng đồng đánh giá cao"
+        },
+        {
+          "movie_id": 1197,
+          "title": "Princess Bride, The (1987)",
+          "genres": [
+            "Action",
+            "Adventure",
+            "Comedy",
+            "Fantasy",
+            "Romance"
+          ],
+          "score": 4.1751,
+          "is_exploration": false,
+          "reason": "Phim thịnh hành được cộng đồng đánh giá cao"
+        }
+      ]
+    }
+  },
+  "after": {
+    "profile": {
+      "has_profile": true,
+      "interaction_count": 6,
+      "noise_count": 1,
+      "genre_affinities": [
+        {
+          "genre": "Action",
+          "score": 4.0
+        },
+        {
+          "genre": "Sci-Fi",
+          "score": 3.0
+        },
+        {
+          "genre": "Adventure",
+          "score": 2.0
+        },
+        {
+          "genre": "Thriller",
+          "score": 2.0
+        },
+        {
+          "genre": "Crime",
+          "score": -0.5
+        },
+        {
+          "genre": "Drama",
+          "score": -0.5
+        }
+      ],
+      "excluded_movie_ids": [
+        318
+      ],
+      "top_influential_movies": [
+        {
+          "movie_id": 318,
+          "title": "Shawshank Redemption, The (1994)",
+          "weight": -1.5,
+          "direction": "negative",
+          "last_interaction_at": "2026-12-18T02:23:55Z"
+        },
+        {
+          "movie_id": 2571,
+          "title": "Matrix, The (1999)",
+          "weight": 1.0,
+          "direction": "positive",
+          "last_interaction_at": "2026-12-18T02:23:55Z"
+        },
+        {
+          "movie_id": 1196,
+          "title": "Star Wars: Episode V - The Empire Strikes Back (1980)",
+          "weight": 1.0,
+          "direction": "positive",
+          "last_interaction_at": "2026-12-18T02:23:55Z"
+        },
+        {
+          "movie_id": 260,
+          "title": "Star Wars: Episode IV - A New Hope (1977)",
+          "weight": 1.0,
+          "direction": "positive",
+          "last_interaction_at": "2026-12-18T02:23:55Z"
+        },
+        {
+          "movie_id": 2959,
+          "title": "Fight Club (1999)",
+          "weight": 1.0,
+          "direction": "positive",
+          "last_interaction_at": "2026-12-18T02:23:55Z"
+        }
+      ]
+    },
+    "recommendation": {
+      "model_version": "v4",
+      "fallback_used": null,
+      "items": [
+        {
+          "movie_id": 1210,
+          "title": "Star Wars: Episode VI - Return of the Jedi (1983)",
+          "genres": [
+            "Action",
+            "Adventure",
+            "Sci-Fi"
+          ],
+          "score": 1.0348,
+          "is_exploration": false,
+          "reason": "Người thích «Star Wars: Episode V - The Empire Strikes Back (1980)» cũng chấm cao phim này"
+        },
+        {
+          "movie_id": 589,
+          "title": "Terminator 2: Judgment Day (1991)",
+          "genres": [
+            "Action",
+            "Sci-Fi"
+          ],
+          "score": 0.9905,
+          "is_exploration": false,
+          "reason": "Phim nổi bật được nhiều khán giả quan tâm"
+        },
+        {
+          "movie_id": 2628,
+          "title": "Star Wars: Episode I - The Phantom Menace (1999)",
+          "genres": [
+            "Action",
+            "Adventure",
+            "Sci-Fi"
+          ],
+          "score": 0.9249,
+          "is_exploration": false,
+          "reason": "Người thích «Star Wars: Episode IV - A New Hope (1977)» cũng chấm cao phim này"
+        },
+        {
+          "movie_id": 296,
+          "title": "Pulp Fiction (1994)",
+          "genres": [
+            "Comedy",
+            "Crime",
+            "Drama",
+            "Thriller"
+          ],
+          "score": 0.7963,
+          "is_exploration": false,
+          "reason": "Phim nổi bật được nhiều khán giả quan tâm"
+        },
+        {
+          "movie_id": 1197,
+          "title": "Princess Bride, The (1987)",
+          "genres": [
+            "Action",
+            "Adventure",
+            "Comedy",
+            "Fantasy",
+            "Romance"
+          ],
+          "score": 0.675,
+          "is_exploration": false,
+          "reason": "Người thích «Star Wars: Episode IV - A New Hope (1977)» cũng chấm cao phim này"
+        },
+        {
+          "movie_id": 733,
+          "title": "Rock, The (1996)",
+          "genres": [
+            "Action",
+            "Adventure",
+            "Thriller"
+          ],
+          "score": 0.6552,
+          "is_exploration": false,
+          "reason": "Người thích «Star Wars: Episode IV - A New Hope (1977)» cũng chấm cao phim này"
+        },
+        {
+          "movie_id": 2028,
+          "title": "Saving Private Ryan (1998)",
+          "genres": [
+            "Action",
+            "Drama",
+            "War"
+          ],
+          "score": 0.6413,
+          "is_exploration": false,
+          "reason": "Người thích «Fight Club (1999)» cũng chấm cao phim này"
+        },
+        {
+          "movie_id": 1198,
+          "title": "Raiders of the Lost Ark (Indiana Jones and the Raiders of the Lost Ark) (1981)",
+          "genres": [
+            "Action",
+            "Adventure"
+          ],
+          "score": 0.6202,
+          "is_exploration": false,
+          "reason": "Phim nổi bật được nhiều khán giả quan tâm"
+        },
+        {
+          "movie_id": 7153,
+          "title": "Lord of the Rings: The Return of the King, The (2003)",
+          "genres": [
+            "Action",
+            "Adventure",
+            "Drama",
+            "Fantasy"
+          ],
+          "score": 0.542,
+          "is_exploration": true,
+          "reason": "Khám phá: mở rộng sang thể loại Giả tưởng hợp gu mới"
+        },
+        {
+          "movie_id": 100302,
+          "title": "Upside Down (2012)",
+          "genres": [
+            "Drama",
+            "Romance",
+            "Sci-Fi"
+          ],
+          "score": 0.0,
+          "is_exploration": true,
+          "reason": "Khám phá: phim hay thuộc thể loại Lãng mạn ít người biết"
+        }
+      ]
+    }
+  },
+  "comparison": {
+    "excluded_movie_id": 318,
+    "excluded_absent_after": true,
+    "newly_entered": [
+      {
+        "movie_id": 1210,
+        "title": "Star Wars: Episode VI - Return of the Jedi (1983)"
+      },
+      {
+        "movie_id": 589,
+        "title": "Terminator 2: Judgment Day (1991)"
+      },
+      {
+        "movie_id": 2628,
+        "title": "Star Wars: Episode I - The Phantom Menace (1999)"
+      },
+      {
+        "movie_id": 733,
+        "title": "Rock, The (1996)"
+      },
+      {
+        "movie_id": 2028,
+        "title": "Saving Private Ryan (1998)"
+      },
+      {
+        "movie_id": 1198,
+        "title": "Raiders of the Lost Ark (Indiana Jones and the Raiders of the Lost Ark) (1981)"
+      },
+      {
+        "movie_id": 7153,
+        "title": "Lord of the Rings: The Return of the King, The (2003)"
+      },
+      {
+        "movie_id": 100302,
+        "title": "Upside Down (2012)"
+      }
+    ],
+    "dropped_out": [
+      {
+        "movie_id": 318,
+        "title": "Shawshank Redemption, The (1994)"
+      },
+      {
+        "movie_id": 858,
+        "title": "Godfather, The (1972)"
+      },
+      {
+        "movie_id": 2959,
+        "title": "Fight Club (1999)"
+      },
+      {
+        "movie_id": 260,
+        "title": "Star Wars: Episode IV - A New Hope (1977)"
+      },
+      {
+        "movie_id": 1196,
+        "title": "Star Wars: Episode V - The Empire Strikes Back (1980)"
+      },
+      {
+        "movie_id": 2571,
+        "title": "Matrix, The (1999)"
+      },
+      {
+        "movie_id": 50,
+        "title": "Usual Suspects, The (1995)"
+      },
+      {
+        "movie_id": 356,
+        "title": "Forrest Gump (1994)"
+      }
+    ],
+    "genre_affinity_changes": [
+      {
+        "genre": "Action",
+        "before": null,
+        "after": 4.0
+      },
+      {
+        "genre": "Adventure",
+        "before": null,
+        "after": 2.0
+      },
+      {
+        "genre": "Crime",
+        "before": null,
+        "after": -0.5
+      },
+      {
+        "genre": "Drama",
+        "before": null,
+        "after": -0.5
+      },
+      {
+        "genre": "Sci-Fi",
+        "before": null,
+        "after": 3.0
+      },
+      {
+        "genre": "Thriller",
+        "before": null,
+        "after": 2.0
+      }
+    ],
+    "watch_short_weight_zero": true
+  }
+}

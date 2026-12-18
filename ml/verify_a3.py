@@ -13,14 +13,52 @@ Kiểm tra:
 
 from __future__ import annotations
 
+import atexit
+import hashlib
+import os
+import shutil
 import tempfile
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
+# Cô lập hoàn toàn: CSDL SQLite tạm + bản sao tfidf.pkl tạm, không đụng PostgreSQL/tfidf thật.
+_ROOT = Path(__file__).resolve().parents[1]
+_TMP_DIR = Path(tempfile.mkdtemp(prefix="cinematch_a3_"))
+_REAL_TFIDF = _ROOT / "models" / "tfidf.pkl"
+_TMP_TFIDF = _TMP_DIR / "tfidf.pkl"
+os.environ["DATABASE_URL"] = f"sqlite:///{(_TMP_DIR / 'verify_a3.db').as_posix()}"
+atexit.register(lambda: shutil.rmtree(_TMP_DIR, ignore_errors=True))
 
-from ml.content import (
-    DEFAULT_ARTIFACT_PATH,
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+_TFIDF_BEFORE = _sha256(_REAL_TFIDF)
+shutil.copyfile(_REAL_TFIDF, _TMP_TFIDF)
+os.utime(_TMP_TFIDF, None)
+
+import ml.content as _content_module  # noqa: E402
+
+_content_module.DEFAULT_ARTIFACT_PATH = _TMP_TFIDF
+_content_module._INDEX = None
+
+from backend.db import database  # noqa: E402
+
+database._load_dotenv_once()
+assert database.get_database_url().startswith("sqlite:///"), "Phải dùng SQLite tạm, không dùng DB thật!"
+
+from backend.db.database import Base, get_engine  # noqa: E402
+
+Base.metadata.create_all(bind=get_engine())
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from ml.content import (  # noqa: E402
     ContentIndex,
     add_or_update_movie,
     build_index,
@@ -31,6 +69,7 @@ from ml.content import (
     similar,
 )
 
+DEFAULT_ARTIFACT_PATH = _TMP_TFIDF
 CHECKS = 0
 
 
@@ -178,6 +217,8 @@ def run() -> None:
         spans.append(float(np.abs(score).max()))
     check(bad == 0, f"100 người dùng x 9734 phim: không NaN, không vượt [-1, 1]")
     check(min(spans) > 0.0, f"Mọi người dùng mẫu có điểm khác 0 (thấp nhất {min(spans):.3f})")
+
+    check(_sha256(_REAL_TFIDF) == _TFIDF_BEFORE, "models/tfidf.pkl thật không bị thay đổi")
 
     print(f"\nKẾT QUẢ: {CHECKS} phép kiểm tra đều đạt.")
 

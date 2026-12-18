@@ -64,9 +64,11 @@ class ImpressionCreate(BaseModel):
 
     @model_validator(mode="after")
     def _need_identity(self) -> "ImpressionCreate":
-        """Mỗi lượt hiển thị phải gắn với một người dùng hoặc một phiên khách."""
-        if self.user_id is None and not (self.session_key or "").strip():
-            raise ValueError("Cần `user_id` hoặc `session_key` để biết lượt hiển thị của ai.")
+        """Giữ chỗ cho kiểm tra danh tính; endpoint sẽ dùng JWT hoặc trả 422 nếu thiếu.
+
+        Không chặn ở schema vì người dùng đã đăng nhập có thể bỏ trống `user_id`
+        và `session_key` (backend tự lấy `user_id` từ token).
+        """
         return self
 
     @field_validator("session_key")

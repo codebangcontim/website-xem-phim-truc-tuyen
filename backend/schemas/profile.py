@@ -8,6 +8,7 @@ trả khi client yêu cầu `include_vector=true`.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -52,3 +53,6 @@ class ProfileResponse(BaseModel):
     )
     as_of: datetime
     updated_at: datetime
+    recent_interactions: list[dict[str, Any]] = Field(
+        default_factory=list, description="Lịch sử tương tác gần đây từ bảng `interactions` (nếu có)."
+    )
