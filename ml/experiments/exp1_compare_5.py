@@ -19,6 +19,7 @@ So sánh công bằng trên cùng tập kiểm thử T3 (Bước 4 của quy tr�
 
 from __future__ import annotations
 
+import json
 import pickle
 from pathlib import Path
 
@@ -301,6 +302,41 @@ def run_experiment_1() -> pd.DataFrame:
     lgbm_exp_cov = float(result_df.loc[6, "Coverage"])
     lift_pct = ((lgbm_ndcg - pop_ndcg) / max(1e-9, pop_ndcg)) * 100.0
     lift_exp_pct = ((lgbm_exp_ndcg - pop_ndcg) / max(1e-9, pop_ndcg)) * 100.0
+
+    # Xuất JSON tổng hợp C6 phục vụ system_report.json (Task C9)
+    short_labels_list = [
+        "0. Phổ biến",
+        "1. TF-IDF",
+        "2. Hybrid cố định",
+        "3a. Cây QĐ",
+        "3b. SVM",
+        "4. LightGBM",
+        "4+. LGBM (8+2)",
+    ]
+    compare_json = {
+        "eval_users": len(eval_users),
+        "catalog_size": catalog_size,
+        "best_alpha_t2": best_alpha,
+        "tfidf_source": getattr(ctx_t12.content_backbone, "source_name_", "unknown"),
+        "ndcg_lift_over_popular_pct": round(lift_pct, 2),
+        "ndcg_explore_lift_over_popular_pct": round(lift_exp_pct, 2),
+        "methods": [
+            {
+                "method": row["Phương pháp"],
+                "short_label": short_labels_list[idx],
+                "p_at_10": float(row["P@10"]),
+                "r_at_10": float(row["R@10"]),
+                "hr_at_10": float(row["HR@10"]),
+                "ndcg_at_10": float(row["NDCG@10"]),
+                "coverage": float(row["Coverage"]),
+                "coverage_pct": round(float(row["Coverage"]) * 100.0, 2),
+                "is_proposed": idx in (5, 6),
+            }
+            for idx, row in enumerate(rows)
+        ],
+    }
+    with open(MODELS_DIR / "compare_5_summary.json", "w", encoding="utf-8") as f:
+        json.dump(compare_json, f, ensure_ascii=False, indent=2)
 
     md_content = (
         "# Bảng kết quả Thực nghiệm 1 (Task C6) – So sánh các phương pháp trên tập T3\n\n"

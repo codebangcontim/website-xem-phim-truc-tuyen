@@ -293,6 +293,12 @@ class ModelRegistry:
             with open(time_replay_file, "r", encoding="utf-8") as f:
                 time_replay = json.load(f)
 
+        system_report_file = self.models_dir / "system_report.json"
+        system_report = None
+        if system_report_file.exists():
+            with open(system_report_file, "r", encoding="utf-8") as f:
+                system_report = json.load(f)
+
         return {
             "pillar": "Trụ cột 2 - Trí thông minh phát triển và cải thiện theo thời gian",
             "owner": MEMBER_C_INFO,
@@ -300,4 +306,5 @@ class ModelRegistry:
             "versions": list(manifest.get("versions", {}).values()),
             "retrain_history": history,
             "time_replay": time_replay,
+            "system_report": system_report,
         }

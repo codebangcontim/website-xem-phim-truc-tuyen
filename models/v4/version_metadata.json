@@ -1,6 +1,6 @@
 {
   "version": "v4",
-  "trained_at": "2026-12-13T19:11:54+07:00",
+  "trained_at": "2026-12-18T12:19:12+07:00",
   "author": "Trần Lê Quang Hữu (N23DCCN024)",
   "data_range": {
     "train_waves": "Đợt 1..4",
@@ -27,14 +27,14 @@
     "duration_match"
   ],
   "metrics": {
-    "NDCG@10": 0.1035,
-    "NDCG@10_prev_model_same_wave": 0.0953,
-    "NDCG@10_fixed_wave5": 0.1035,
-    "Recall@10": 0.0857,
-    "Precision@10": 0.0809,
-    "HR@10": 0.4501,
-    "Coverage_pure": 0.0469,
-    "Coverage_with_exploration": 0.1021
+    "NDCG@10": 0.1134,
+    "NDCG@10_prev_model_same_wave": 0.0894,
+    "NDCG@10_fixed_wave5": 0.1134,
+    "Recall@10": 0.087,
+    "Precision@10": 0.0885,
+    "HR@10": 0.4924,
+    "Coverage_pure": 0.0486,
+    "Coverage_with_exploration": 0.1039
   },
   "notes": "Huấn luyện tích luỹ Đợt 1..4, đối sánh trên Đợt 5."
 }

@@ -63,6 +63,7 @@ SVD_CONFIG = {
 LGBM_RANKER_CONFIG = {
     "objective": "lambdarank",
     "metric": "ndcg",
+    "lambdarank_truncation_level": 10,
     "n_estimators": 90,
     "learning_rate": 0.04,
     "num_leaves": 7,
