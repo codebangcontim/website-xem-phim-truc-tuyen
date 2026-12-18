@@ -40,30 +40,52 @@ from ml.config import (
 class FastContentBackbone:
     """
     Bộ tính `content_score` TF-IDF + Cosine tốc độ cao bằng ma trận thưa chuẩn hoá L2.
-    - Tự động dùng các cột giàu thông tin từ TMDB (`genres`, `keywords`, `overview`,
-      `director`, `cast`) khi Thành viên A ghép xong; khi chưa có vẫn chạy mượt trên
-      `title + genres + keywords` của MovieLens.
+    - Ưu tiên nạp trực tiếp chỉ mục `models/tfidf.pkl` do Thành viên A (`ml/content.py`,
+      20.000 đặc trưng từ `genres_all`, `keywords`, `director`, `cast`, `tags_text`, `overview`)
+      để Tầng 1a giữa A và C đồng nhất 100%.
+    - Nếu thiếu `models/tfidf.pkl` hoặc tập phim thử nghiệm khác kho chuẩn, tự dựng lại tại chỗ.
     """
 
-    def __init__(self, max_features: int = 6000):
+    def __init__(self, max_features: int = 20000):
         self.max_features = max_features
         self.vectorizer = TfidfVectorizer(
             max_features=max_features,
             ngram_range=(1, 2),
             stop_words="english",
+            sublinear_tf=True,
             min_df=1,
         )
         self.movie_ids_: np.ndarray = np.array([], dtype=int)
         self.movie_to_idx_: dict[int, int] = {}
         self.tfidf_matrix_ = None  # L2-normalized CSR matrix (n_movies, vocab)
+        self.source_name_: str = "in_memory"
 
-    def fit(self, movies_df: pd.DataFrame) -> "FastContentBackbone":
+    def fit(self, movies_df: pd.DataFrame, prefer_shared_index: bool = True) -> "FastContentBackbone":
+        # Ưu tiên dùng chung chỉ mục TF-IDF chính thức của Thành viên A (models/tfidf.pkl)
+        if prefer_shared_index:
+            try:
+                from ml.content import ContentIndex, DEFAULT_ARTIFACT_PATH
+
+                if DEFAULT_ARTIFACT_PATH.exists():
+                    idx = ContentIndex.load(DEFAULT_ARTIFACT_PATH)
+                    req_ids = set(movies_df["movie_id"].astype(int).tolist())
+                    if req_ids.issubset(idx.movie_to_idx_.keys()):
+                        self.movie_ids_ = idx.movie_ids_.astype(int)
+                        self.movie_to_idx_ = dict(idx.movie_to_idx_)
+                        self.tfidf_matrix_ = idx.matrix_.tocsr()
+                        self.vectorizer = idx.vectorizer_
+                        self.source_name_ = f"shared:{DEFAULT_ARTIFACT_PATH.name}"
+                        return self
+            except Exception:  # noqa: BLE001
+                pass
+
         df = movies_df.sort_values("movie_id").reset_index(drop=True)
         self.movie_ids_ = df["movie_id"].astype(int).to_numpy()
         self.movie_to_idx_ = {int(m): i for i, m in enumerate(self.movie_ids_)}
 
+        genres_col = "genres_all" if "genres_all" in df.columns else "genres"
         genres_text = (
-            df["genres"]
+            df[genres_col]
             .fillna("")
             .astype(str)
             .str.replace("|", " ", regex=False)
@@ -73,6 +95,7 @@ class FastContentBackbone:
         overview_text = df["overview"].fillna("").astype(str) if "overview" in df.columns else ""
         director_text = df["director"].fillna("").astype(str) if "director" in df.columns else ""
         cast_text = df["cast"].fillna("").astype(str) if "cast" in df.columns else ""
+        tags_text = df["tags_text"].fillna("").astype(str) if "tags_text" in df.columns else ""
 
         # Trích xuất thập niên phát hành từ tiêu đề (ví dụ "(1994)" -> "era_1990s") để không nhiễu từ vựng tên phim
         years = df["title"].fillna("").astype(str).str.extract(r"\((\d{4})\)", expand=False)
@@ -80,13 +103,15 @@ class FastContentBackbone:
         era_text = decades.reindex(df.index, fill_value="")
 
         corpus = (
-            genres_text + " " + genres_text + " " + era_text + " "
-            + keywords_text + " "
-            + director_text + " " + cast_text + " "
+            genres_text + " " + genres_text + " " + genres_text + " "
+            + keywords_text + " " + keywords_text + " "
+            + director_text + " " + director_text + " "
+            + cast_text + " " + tags_text + " " + era_text + " "
             + overview_text
         )
         raw_mat = self.vectorizer.fit_transform(corpus)
-        self.tfidf_matrix_ = normalize(raw_mat, norm="l2", axis=1)
+        self.tfidf_matrix_ = normalize(raw_mat, norm="l2", axis=1).tocsr()
+        self.source_name_ = "in_memory"
         return self
 
     def build_user_vector(
@@ -213,7 +238,7 @@ def build_feature_context(
     movie_runtime: dict[int, float] = {}
     for row in movies_df.itertuples(index=False):
         mid = int(row.movie_id)
-        g_raw = str(getattr(row, "genres", "") or "")
+        g_raw = str(getattr(row, "genres_all", None) or getattr(row, "genres", "") or "")
         g_set = {g.strip() for g in g_raw.split("|") if g.strip() and g.strip() != "(no genres listed)"}
         movie_genres[mid] = g_set
         rt = getattr(row, "runtime", 105.0)

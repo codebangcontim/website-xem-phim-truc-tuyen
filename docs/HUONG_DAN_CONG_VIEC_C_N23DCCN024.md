@@ -135,43 +135,48 @@ JSON trả về đã có đủ: phiên bản đang chạy (`v4`), thông tin ng�
 
 ---
 
-## 4. Tóm tắt kết quả thực nghiệm đã chạy ra (Dùng để viết Báo cáo & làm Slide)
+## 4. Tóm tắt kết quả thực nghiệm chính thức trên dữ liệu TMDB + `tfidf.pkl` của A (Dùng để viết Báo cáo & làm Slide)
 
-Mọi bảng số chi tiết và biểu đồ `.png` nằm sẵn trong `ml/reports/`:
+Mọi bảng số chi tiết và biểu đồ `.png` nằm sẵn trong `ml/reports/` và được tổng hợp tại `models/system_report.json` (hiển thị trực tiếp trên `/admin/system`):
 
 1. **Bảng so sánh 5 phương pháp trên T3 (`ml/reports/c6_table_5_methods.md`):**
-   - Baseline `0. Phim phổ biến`: `NDCG@10 = 0.0738`, `Coverage = 0.67%` (chỉ xoay quanh vài chục phim bom tấn).
-   - `2. Hybrid trọng số cố định (alpha=0.1)`: `NDCG@10 = 0.1133`, `R@10 = 0.0867`.
-   - `3a. Hybrid + Cây quyết định (Chương 2)`: `NDCG@10 = 0.1101`, `R@10 = 0.0865`.
-   - `3b. Hybrid + SVM + StandardScaler (Chương 2)`: `NDCG@10 = 0.1183`, `R@10 = 0.0900`, nhưng `Coverage` tụt thấp chỉ còn `3.18%` và không xử lý tự nhiên giá trị khuyết `NaN` của người dùng mới.
-   - `4. Hybrid + LightGBM Ranker (Đề xuất)`: **`NDCG@10 = 0.1154`** (**tăng `+56.4%`** so với Phim phổ biến, vượt xa ngưỡng mục tiêu `≥ +20%`; vượt Hybrid cố định và Cây quyết định trên cả 5 chỉ số `P@10, R@10, HR@10, NDCG@10, Coverage`), xử lý trực tiếp `collab_score = NaN` cho user mới và xuất được đóng góp SHAP (`pred_contrib=True`) để giải thích từng phim.
-   - Khi bật cơ chế **`8 khai thác + 2 khám phá`** trên Web: `NDCG@10 = 0.1106` (vẫn cao hơn Phim phổ biến `+49.9%`) trong khi `Coverage` tăng hơn gấp đôi lên `10.19%` trên 592 user kiểm thử. *(Lưu ý trung thực cho báo cáo: với 592 user × 2 ô khám phá = tối đa 1.184 lượt khám phá trên kho 9.734 phim, giới hạn toán học của 1 lượt hiển thị đơn lẻ trên 592 user là khoảng ~12–15%; khi người dùng lướt nhiều phiên liên tiếp hoặc kho phim rút gọn theo giao dịch TMDB 5000 thì Coverage tích luỹ vượt 30%).*
+   - Baseline `0. Phim phổ biến`: `NDCG@10 = 0.0738`, `P@10 = 0.0586`, `R@10 = 0.0485`, `HR@10 = 32.09%`, `Coverage = 0.67%`.
+   - `1. Chỉ lọc theo nội dung (TF-IDF + Cosine từ models/tfidf.pkl)`: `NDCG@10 = 0.0236`, `HR@10 = 14.70%`, `Coverage = 13.51%`.
+   - `2. Hybrid trọng số cố định (alpha=0.3)`: `NDCG@10 = 0.1207`, `P@10 = 0.0938`, `R@10 = 0.0930`, `HR@10 = 48.82%`.
+   - `3a. Hybrid + Cây quyết định (Chương 2)`: `NDCG@10 = 0.1050`, `P@10 = 0.0841`, `R@10 = 0.0816`, `HR@10 = 46.11%`.
+   - `3b. Hybrid + SVM + StandardScaler (Chương 2)`: `NDCG@10 = 0.1224`, `P@10 = 0.0951`, `R@10 = 0.0946`, `Coverage = 3.16%`.
+   - `4. Hybrid + LightGBM Ranker (Đề xuất)`: **đứng #1 toàn bảng với `NDCG@10 = 0.1240`** (**tăng `+68.0%`** so với Phim phổ biến, vượt xa ngưỡng mục tiêu `≥ +20%`), **`P@10 = 0.0956` (#1)**, **`R@10 = 0.0972` (#1)**, **`HR@10 = 50.34%`**, **`Coverage = 4.73%`** (cao hơn SVM `+50%`), xử lý tự nhiên `collab_score = NaN` cho user mới và xuất đóng góp SHAP (`pred_contrib=True`) cho câu giải thích.
+   - Khi bật cơ chế **`8 khai thác + 2 khám phá`** trên Web: `NDCG@10 = 0.1190` (vẫn vượt Phim phổ biến `+61.2%`) trong khi `Coverage` tăng hơn gấp đôi lên `10.29%` trên 592 user kiểm thử đơn phiên.
 
 2. **Thí nghiệm phát lại theo thời gian `v1 → v4` (`ml/reports/c7_time_replay_v1_v4.md`):**
-   - Trên tập kiểm thử tương lai cố định (`Đợt 5`), năng lực mô hình tăng đều qua từng phiên bản:
-     **`0.0675 (v1) → 0.0779 (v2) → 0.0953 (v3) → 0.1035 (v4)` (tăng `+53.3%`)**.
-   - Trên từng đợt kế tiếp (`Đợt k+1`), mô hình mới `v_k` luôn thắng đậm mô hình cũ `v_{k-1}` khi chấm trên cùng đợt đó (`v2` thắng `v1`: `0.1366 vs 0.0838`; `v3` thắng `v2`: `0.1326 vs 0.0987`; `v4` thắng `v3`: `0.1035 vs 0.0953`).
-   - Khi thử đưa ứng viên bị nhiễu `v5_noisy_candidate` (`NDCG@10 = 0.0018`), **Cổng đánh giá tự động chặn lại** và giữ nguyên phiên bản ổn định `v4`.
+   - Trên tập kiểm thử tương lai cố định (`Đợt 5`), năng lực mô hình tăng liên tục qua cả 4 phiên bản:
+     **`0.0737 (v1) → 0.0813 (v2) → 0.0907 (v3) → 0.1147 (v4)` (tăng `+55.6%`)**.
+   - Trên từng đợt kế tiếp (`Đợt k+1`), mô hình mới `v_k` luôn thắng đậm mô hình cũ `v_{k-1}` khi chấm trên cùng đợt đó (`v2` thắng `v1`: `0.1433 vs 0.0903`; `v3` thắng `v2`: `0.1367 vs 0.1020`; `v4` thắng `v3`: `0.1147 vs 0.0907`).
+   - Khi thử đưa ứng viên bị nhiễu `v5_noisy_candidate` (`NDCG@10 = 0.0025`), **Cổng đánh giá tự động chặn lại** và giữ nguyên phiên bản ổn định `v4`.
 
 3. **Phân bố lỗi & Đặc trưng (`ml/reports/c8_error_analysis.md`):**
-   - Người dùng càng có nhiều tương tác, `NDCG@10` càng cao (`0.0796` nhóm `<=20 phim` → `0.1156` nhóm `21–60 phim` → `0.1234` nhóm `>60 phim`).
-   - Tỷ lệ đề xuất nhầm phim bị người dùng ghét (`<= 2.5 sao`) vào Top 10 cực thấp: chỉ **`0.42%`**.
+   - Người dùng càng có nhiều tương tác, `NDCG@10` càng cao (`0.0883` nhóm `<=20 phim` → `0.1177` nhóm `21–60 phim` → `0.1371` nhóm `>60 phim`).
+   - Tỷ lệ đề xuất nhầm phim bị người dùng ghét (`<= 2.5 sao`) vào Top 10 cực thấp: chỉ **`0.29%`** (`17 / 5.920` lượt hiển thị).
+   - Mức đóng góp đặc trưng LightGBM (Gain): `collab_score (49.23%)`, `popularity_score (25.64%)`, `content_score (11.33%)`, `recency_feature (7.93%)`, `rating_score (5.33%)`, `user_genre_affinity (0.53%)`.
 
 ---
 
-## 5. Bộ 5 câu trả lời vấn đáp bảo vệ dành riêng cho Hữu (Mục 8 Phân công)
+## 5. Bộ 6 câu trả lời vấn đáp bảo vệ dành riêng cho Hữu (Mục 8 Phân công v1.2)
 
 1. **"Vì sao dùng LightGBM Ranker mà không cộng trọng số cố định?"**
-   > Cộng trọng số cố định dùng chung một công thức tuyến tính cứng cho mọi người dùng, không tận dụng được 6 đặc trưng ngữ cảnh/lịch sử còn lại và không biết tự thích ứng khi người dùng mới bị khuyết điểm SVD (`NaN`). `LightGBM Ranker` tối ưu trực tiếp hàm mục tiêu thứ hạng `LambdaRank (NDCG@10)` trên 8 đặc trưng, xử lý tự nhiên giá trị khuyết `NaN` và xuất được đóng góp SHAP cho câu lý do đề xuất. Thực nghiệm trên T3 chứng minh LightGBM vượt Hybrid cố định trên toàn bộ 5 độ đo (`P@10, R@10, HR@10, NDCG@10, Coverage`).
+   > Cộng trọng số cố định dùng chung một công thức tuyến tính cứng cho mọi người dùng, không tận dụng được 6 đặc trưng ngữ cảnh/lịch sử còn lại và không biết tự thích ứng khi người dùng mới bị khuyết điểm SVD (`NaN`). `LightGBM Ranker` tối ưu trực tiếp hàm mục tiêu thứ hạng `LambdaRank (NDCG@10)` trên 8 đặc trưng, xử lý tự nhiên giá trị khuyết `NaN` và xuất được đóng góp SHAP cho câu lý do đề xuất. Thực nghiệm trên T3 chứng minh LightGBM vượt Hybrid cố định (`NDCG@10: 0.1240 vs 0.1207`, `R@10: 0.0972 vs 0.0930`).
 
 2. **"Trong môn học có Cây quyết định và SVM, sao nhóm không chọn làm mô hình chính?"**
-   > Em đã huấn luyện cả Cây quyết định và `LinearSVC` (kèm `StandardScaler`) trên cùng tập T2 làm mốc đối sánh Chương 2. Cây quyết định đơn lẻ có `NDCG@10` thấp hơn (`0.1101 < 0.1154`). `LinearSVC` đạt độ chính xác cạnh tranh trên nhóm user cũ nhưng có 3 hạn chế thực tế khi đưa lên sản phẩm: (1) phải điền khuyết trung vị cho người dùng mới chưa có điểm SVD làm méo tín hiệu cold-start, (2) bị co cụm vào phim phổ biến khiến `Coverage` giảm mất 1/3 so với LightGBM (`3.18%` so với `4.72%`), và (3) không hỗ trợ trích xuất đóng góp phi tuyến từng đặc trưng nhanh như `pred_contrib` của cây boosting.
+   > Em đã huấn luyện cả Cây quyết định và `LinearSVC` (kèm `StandardScaler`) trên cùng tập T2 làm mốc đối sánh Chương 2. LightGBM vượt cả hai về độ chính xác xếp hạng (`NDCG@10 = 0.1240` so với `0.1224` của SVM và `0.1050` của Cây quyết định). Ngoài ra SVM còn có 3 hạn chế thực tế: (1) phải điền khuyết trung vị cho người dùng mới chưa có điểm SVD làm méo tín hiệu cold-start, (2) bị co cụm vào phim phổ biến khiến `Coverage` giảm mạnh (`3.16%` so với `4.73%` của LightGBM), và (3) không hỗ trợ trích xuất đóng góp phi tuyến từng đặc trưng nhanh như `pred_contrib` của cây boosting.
 
 3. **"Không có người dùng thật trong 2 tuần thì chứng minh 'cải thiện theo thời gian' (Trụ cột 2) thế nào?"**
-   > Em thiết kế thí nghiệm phát lại theo thời gian (*Time-Replay*) chia tiến trình dữ liệu thành 5 đợt liên tiếp `Đợt 1 → Đợt 5`, huấn luyện `v1 → v4` tích luỹ dần và luôn đánh giá trên đợt tương lai kế tiếp chưa từng thấy. Kết quả cho thấy trên tập tương lai cố định `Đợt 5`, `NDCG@10` tăng liên tục `+53.3%` từ `v1 (0.0675)` lên `v4 (0.1035)`, và trên từng đợt mới, mô hình vừa huấn luyện lại `v_k` luôn vượt xa việc giữ nguyên bản cũ `v_{k-1}`. Toàn bộ lịch sử phiên bản và Cổng đánh giá đều được tích hợp vào `ModelRegistry` để hiển thị trực tiếp trên Web.
+   > Em thiết kế thí nghiệm phát lại theo thời gian (*Time-Replay*) chia tiến trình dữ liệu thành 5 đợt liên tiếp `Đợt 1 → Đợt 5`, huấn luyện `v1 → v4` tích luỹ dần và luôn đánh giá trên đợt tương lai kế tiếp chưa từng thấy. Kết quả cho thấy trên tập tương lai cố định `Đợt 5`, `NDCG@10` tăng liên tục `+55.6%` từ `v1 (0.0737)` lên `v4 (0.1147)`, và trên từng đợt mới, mô hình vừa huấn luyện lại `v_k` luôn vượt xa việc giữ nguyên bản cũ `v_{k-1}`. Toàn bộ lịch sử phiên bản và Cổng đánh giá đều được tích hợp vào `ModelRegistry` để hiển thị trực tiếp trên Trang Hệ thống `/admin/system`.
 
 4. **"Kết quả offline có tin được không, có bị rò rỉ dữ liệu (data leakage) không?"**
    > Em kiểm soát rò rỉ dữ liệu ở cả hai tầng bằng quy trình 3 pha thời gian `T1 → T2 → T3` trên từng người dùng: Tầng 1 (TF-IDF, SVD, thống kê độ phổ biến) chỉ học trên `T1`; sau đó sinh ứng viên và gán nhãn bằng `T2` để dạy `LightGBM` (nhờ vậy `collab_score` không bao giờ nhìn thấy trước nhãn của chính nó). Cuối cùng mới đánh giá một lần độc lập trên tập tương lai `T3`. Ngoài ra em áp dụng chuẩn hoá đặc trưng theo từng truy vấn người dùng (*Query-Level Normalization*) để thang điểm ổn định khi dữ liệu phình to.
 
-5. **"Precision@10 quanh mức 0.08–0.09 (8–9%) có phải mô hình tệ không?"**
-   > Hoàn toàn không ạ. Trên dữ liệu phản hồi thưa chia theo thời gian, ở pha tương lai `T3` người dùng chỉ xem và chấm một vài phim trong tổng số gần `10.000` phim; rất nhiều phim trong Top 10 hợp gu nhưng người dùng chưa kịp xem trong khoảng `T3` đều bị tính là trượt (nhãn 0). Vì vậy trong hệ khuyến nghị Top-N, giá trị nằm ở mức cải thiện tương đối: mô hình của nhóm đạt `Hit Rate@10 = 47.8%` (gần một nửa người dùng có ít nhất 1 phim trúng ngay trong Top 10) và cải thiện `NDCG@10` tới `+56.4%` so với baseline phim phổ biến.
+5. **"Precision@10 quanh mức 0.095 (9,5%) có phải mô hình tệ không?"**
+   > Hoàn toàn không ạ. Trên dữ liệu phản hồi thưa chia theo thời gian, ở pha tương lai `T3` người dùng chỉ xem và chấm một vài phim trong tổng số `9.734` phim; rất nhiều phim trong Top 10 hợp gu nhưng người dùng chưa kịp xem trong khoảng `T3` đều bị tính là trượt (nhãn 0). Vì vậy trong hệ khuyến nghị Top-N, giá trị nằm ở mức cải thiện tương đối: mô hình của nhóm đạt `Hit Rate@10 = 50.34%` (hơn một nửa người dùng có ít nhất 1 phim trúng ngay trong Top 10) và cải thiện `NDCG@10` tới `+68.0%` so với baseline phim phổ biến.
+
+6. **"Trang Hệ thống (`/admin/system`) cho thấy điều gì?"**
+   > Trang Hệ thống là nơi hiện thực hoá trực quan **Trụ cột 2** ngay trên Web Quản trị bằng cách đọc file `models/system_report.json` qua API `GET /api/system/models/report`. Trang hiển thị: (1) phiên bản mô hình đang phục vụ (`v4`) cùng nút **Smoke Test** kiểm tra nhanh 3 mẫu chuẩn và nút **Hot-reload**, (2) biểu đồ đường phát lại `v1 → v4` so sánh mô hình mới với bản cũ theo thời gian, (3) biểu đồ đối sánh 5 phương pháp trên `T3`, (4) phân bố lỗi theo nhóm người dùng, thể loại, phim Head/Long-tail và mức đóng góp 8 đặc trưng LightGBM, và (5) nhật ký **Cổng đánh giá** chứng minh hệ thống tự động chặn bản nhiễu `v5_noisy_candidate` (`NDCG@10 = 0.0025`) để giữ nguyên bản ổn định `v4`.

@@ -1,0 +1,87 @@
+{
+  "eval_users": 592,
+  "catalog_size": 9734,
+  "best_alpha_t2": 0.3,
+  "tfidf_source": "shared:tfidf.pkl",
+  "ndcg_lift_over_popular_pct": 68.02,
+  "ndcg_explore_lift_over_popular_pct": 61.25,
+  "methods": [
+    {
+      "method": "0. Phim phổ biến (không cá nhân hoá)",
+      "short_label": "0. Phổ biến",
+      "p_at_10": 0.0586,
+      "r_at_10": 0.0485,
+      "hr_at_10": 0.3209,
+      "ndcg_at_10": 0.0738,
+      "coverage": 0.0067,
+      "coverage_pct": 0.67,
+      "is_proposed": false
+    },
+    {
+      "method": "1. Chỉ lọc theo nội dung (TF-IDF + Cosine)",
+      "short_label": "1. TF-IDF",
+      "p_at_10": 0.0174,
+      "r_at_10": 0.0171,
+      "hr_at_10": 0.147,
+      "ndcg_at_10": 0.0236,
+      "coverage": 0.1351,
+      "coverage_pct": 13.51,
+      "is_proposed": false
+    },
+    {
+      "method": "2. Hybrid trọng số cố định (alpha=0.3)",
+      "short_label": "2. Hybrid cố định",
+      "p_at_10": 0.0938,
+      "r_at_10": 0.093,
+      "hr_at_10": 0.4882,
+      "ndcg_at_10": 0.1207,
+      "coverage": 0.0484,
+      "coverage_pct": 4.84,
+      "is_proposed": false
+    },
+    {
+      "method": "3a. Hybrid + Cây quyết định (Chương 2)",
+      "short_label": "3a. Cây QĐ",
+      "p_at_10": 0.0841,
+      "r_at_10": 0.0816,
+      "hr_at_10": 0.4611,
+      "ndcg_at_10": 0.105,
+      "coverage": 0.0605,
+      "coverage_pct": 6.05,
+      "is_proposed": false
+    },
+    {
+      "method": "3b. Hybrid + SVM + StandardScaler (Chương 2)",
+      "short_label": "3b. SVM",
+      "p_at_10": 0.0951,
+      "r_at_10": 0.0946,
+      "hr_at_10": 0.5051,
+      "ndcg_at_10": 0.1224,
+      "coverage": 0.0316,
+      "coverage_pct": 3.16,
+      "is_proposed": false
+    },
+    {
+      "method": "4. Hybrid + LightGBM Ranker (thuần xếp hạng)",
+      "short_label": "4. LightGBM",
+      "p_at_10": 0.0956,
+      "r_at_10": 0.0972,
+      "hr_at_10": 0.5034,
+      "ndcg_at_10": 0.124,
+      "coverage": 0.0473,
+      "coverage_pct": 4.73,
+      "is_proposed": true
+    },
+    {
+      "method": "4+. Hybrid + LightGBM + Khám phá (8+2 trên Web)",
+      "short_label": "4+. LGBM (8+2)",
+      "p_at_10": 0.0892,
+      "r_at_10": 0.0904,
+      "hr_at_10": 0.4865,
+      "ndcg_at_10": 0.119,
+      "coverage": 0.1029,
+      "coverage_pct": 10.29,
+      "is_proposed": true
+    }
+  ]
+}

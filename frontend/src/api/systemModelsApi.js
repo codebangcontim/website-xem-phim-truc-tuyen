@@ -24,3 +24,31 @@ export async function fetchSystemModelStatus() {
   }
   return res.json();
 }
+
+export async function fetchSystemReport() {
+  const res = await fetch(`${API_BASE_URL}/api/system/models/report`);
+  if (!res.ok) {
+    throw new Error(`System report API error: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function verifyModelVersion(version) {
+  const res = await fetch(
+    `${API_BASE_URL}/api/system/models/verify/${encodeURIComponent(version)}`
+  );
+  if (!res.ok) {
+    throw new Error(`Verify model error: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function reloadActiveModel() {
+  const res = await fetch(`${API_BASE_URL}/api/system/models/reload`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    throw new Error(`Reload model error: ${res.status}`);
+  }
+  return res.json();
+}

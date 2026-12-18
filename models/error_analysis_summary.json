@@ -1,0 +1,168 @@
+{
+  "head_rating_cutoff": 11,
+  "total_eval_users": 592,
+  "total_liked_t3": 9357,
+  "false_positive_count": 17,
+  "false_positive_rate_pct": 0.29,
+  "by_user_activity": [
+    {
+      "bucket": "1. Ít dữ liệu (<= 20 phim)",
+      "num_users": 66,
+      "ndcg_at_10": 0.0883
+    },
+    {
+      "bucket": "2. Trung bình (21-60 phim)",
+      "num_users": 234,
+      "ndcg_at_10": 0.1177
+    },
+    {
+      "bucket": "3. Nhiều dữ liệu (> 60 phim)",
+      "num_users": 292,
+      "ndcg_at_10": 0.1371
+    }
+  ],
+  "by_popularity": [
+    {
+      "group": "Phim phổ biến - Head (Top 20%, >= 11 lượt chấm)",
+      "short_label": "Phim phổ biến (Head)",
+      "liked_count": 6479,
+      "hit_count": 566,
+      "recall_at_10": 0.0874
+    },
+    {
+      "group": "Phim đuôi dài - Long-tail (80% kho phim ít lượt chấm)",
+      "short_label": "Phim đuôi dài (Long-tail)",
+      "liked_count": 2878,
+      "hit_count": 0,
+      "recall_at_10": 0.0
+    }
+  ],
+  "by_genre": [
+    {
+      "genre": "Drama",
+      "liked_count": 5177,
+      "hit_count": 325,
+      "recall_at_10": 0.0628,
+      "recall_pct": 6.28
+    },
+    {
+      "genre": "Comedy",
+      "liked_count": 3468,
+      "hit_count": 146,
+      "recall_at_10": 0.0421,
+      "recall_pct": 4.21
+    },
+    {
+      "genre": "Thriller",
+      "liked_count": 2829,
+      "hit_count": 229,
+      "recall_at_10": 0.0809,
+      "recall_pct": 8.09
+    },
+    {
+      "genre": "Action",
+      "liked_count": 2637,
+      "hit_count": 223,
+      "recall_at_10": 0.0846,
+      "recall_pct": 8.46
+    },
+    {
+      "genre": "Adventure",
+      "liked_count": 2362,
+      "hit_count": 180,
+      "recall_at_10": 0.0762,
+      "recall_pct": 7.62
+    },
+    {
+      "genre": "Crime",
+      "liked_count": 2102,
+      "hit_count": 175,
+      "recall_at_10": 0.0833,
+      "recall_pct": 8.33
+    },
+    {
+      "genre": "Romance",
+      "liked_count": 1954,
+      "hit_count": 103,
+      "recall_at_10": 0.0527,
+      "recall_pct": 5.27
+    },
+    {
+      "genre": "Sci-Fi",
+      "liked_count": 1456,
+      "hit_count": 125,
+      "recall_at_10": 0.0859,
+      "recall_pct": 8.59
+    },
+    {
+      "genre": "Science Fiction",
+      "liked_count": 1393,
+      "hit_count": 115,
+      "recall_at_10": 0.0826,
+      "recall_pct": 8.26
+    },
+    {
+      "genre": "Fantasy",
+      "liked_count": 1286,
+      "hit_count": 81,
+      "recall_at_10": 0.063,
+      "recall_pct": 6.3
+    }
+  ],
+  "error_types": [
+    {
+      "category": "Đề xuất trúng phim người dùng chấm cao (>= 4.0)",
+      "count": 566,
+      "rate_text": "6.05% (trên tổng phim thích ở T3)"
+    },
+    {
+      "category": "Bỏ sót ở Tầng 1 (chưa lọt vào 100 ứng viên TF-IDF U SVD)",
+      "count": 7500,
+      "rate_text": "80.15% (trên tổng phim thích ở T3)"
+    },
+    {
+      "category": "Bỏ sót ở Tầng 2 (có trong 100 ứng viên nhưng ngoài Top 10 Ranker)",
+      "count": 1291,
+      "rate_text": "13.80% (trên tổng phim thích ở T3)"
+    },
+    {
+      "category": "Đề xuất nhầm phim bị người dùng chấm thấp (<= 2.5)",
+      "count": 17,
+      "rate_text": "0.29% (trên tổng vị trí Top 10 đã hiển thị)"
+    }
+  ],
+  "feature_importance": [
+    {
+      "feature": "collab_score",
+      "gain_pct": 49.23
+    },
+    {
+      "feature": "popularity_score",
+      "gain_pct": 25.64
+    },
+    {
+      "feature": "content_score",
+      "gain_pct": 11.33
+    },
+    {
+      "feature": "recency_feature",
+      "gain_pct": 7.93
+    },
+    {
+      "feature": "rating_score",
+      "gain_pct": 5.33
+    },
+    {
+      "feature": "user_genre_affinity",
+      "gain_pct": 0.53
+    },
+    {
+      "feature": "genre_match",
+      "gain_pct": 0.0
+    },
+    {
+      "feature": "duration_match",
+      "gain_pct": 0.0
+    }
+  ]
+}
