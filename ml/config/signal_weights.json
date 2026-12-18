@@ -1,0 +1,98 @@
+{
+  "_doc": "Trong so tin hieu ngam cho ho so so thich tuc thoi. weight > 0 = tin hieu manh, weight ~ 0 = nhieu/trung tinh, weight < 0 = tin hieu am. File nay duoc ml/signals.py doc; sua so lieu o day, khong sua ma nguon.",
+  "version": "1.0",
+  "short_watch_seconds": 10,
+  "half_life_days": 30,
+  "rating": {
+    "_doc": "Diem cham sao duoc quy ve trong so co dau quanh moc trung tinh 3.0. rating <= negative_threshold thi loai tru phim khoi goi y.",
+    "neutral_rating": 3.0,
+    "range": 2.0,
+    "negative_threshold": 2.5,
+    "positive_threshold": 4.0
+  },
+  "exclusion": {
+    "_doc": "Thoi gian (gio) loai tru phim khoi goi y sau khi nguoi dung bam khong quan tam / cham diem thap.",
+    "hours": 168
+  },
+  "default_signal": {
+    "weight": 0.0,
+    "type": "neutral",
+    "exclude": false
+  },
+  "signals": {
+    "impression": {
+      "weight": 0.0,
+      "type": "neutral",
+      "exclude": false,
+      "_doc": "Phim duoc hien thi nhung chua co hanh vi: chi ghi nhan, khong day vector so thich."
+    },
+    "click": {
+      "weight": 0.3,
+      "type": "weak",
+      "watch_like": false,
+      "exclude": false
+    },
+    "detail_view": {
+      "weight": 0.5,
+      "type": "weak",
+      "watch_like": false,
+      "exclude": false
+    },
+    "play": {
+      "weight": 0.8,
+      "type": "strong",
+      "watch_like": true,
+      "exclude": false
+    },
+    "watch": {
+      "weight": 1.0,
+      "type": "strong",
+      "watch_like": true,
+      "exclude": false
+    },
+    "complete": {
+      "weight": 1.2,
+      "type": "strong",
+      "watch_like": true,
+      "exclude": false
+    },
+    "like": {
+      "weight": 1.5,
+      "type": "strong",
+      "watch_like": false,
+      "exclude": false
+    },
+    "add_to_list": {
+      "weight": 0.8,
+      "type": "strong",
+      "watch_like": false,
+      "exclude": false
+    },
+    "skip": {
+      "weight": -0.3,
+      "type": "negative",
+      "watch_like": false,
+      "exclude": false,
+      "_doc": "Bo qua nhieu lan mot phim moi la tin hieu am yeu; chua loai tru ngay."
+    },
+    "not_interested": {
+      "weight": -1.5,
+      "type": "negative",
+      "watch_like": false,
+      "exclude": true
+    },
+    "dislike": {
+      "weight": -2.0,
+      "type": "negative",
+      "watch_like": false,
+      "exclude": true
+    },
+    "watch_short": {
+      "weight": 0.0,
+      "type": "noise",
+      "watch_like": true,
+      "exclude": false,
+      "_doc": "Quy tac 1: watch_seconds < short_watch_seconds -> coi la bam nham, trong so 0.0."
+    }
+  }
+}

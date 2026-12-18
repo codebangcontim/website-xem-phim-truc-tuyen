@@ -13,6 +13,8 @@ Hệ thống xem phim trực tuyến (trailer + thông tin phim) tích hợp tr�
 | **Thành viên B** | *(Cập nhật tên & MSSV)* | **Trụ cột 1:** Kết nối người dùng với Học máy đạt mục tiêu có ý nghĩa | `frontend/` (React + Vite) · `ml/context_rules.py`, `ml/explain.py` |
 | **Thành viên C** | **Trần Lê Quang Hữu – `N23DCCN024`** | **Trụ cột 2:** Trí thông minh phát triển và cải thiện theo thời gian | `ml/` (`collab.py`, `build_ranking_data.py`, `ranker.py`, `registry.py`, `experiments/`) · `models/` · `backend/api/system_models.py` |
 
+> Việc của Thành viên A (A2 → A5) gom theo 7 cụm tại: [`docs/HUONG_DAN_CONG_VIEC_A_TruCot3.md`](docs/HUONG_DAN_CONG_VIEC_A_TruCot3.md)
+
 ---
 
 ## 2. Cấu trúc thư mục dự án
