@@ -7,13 +7,11 @@ import AdminLayout from "./layouts/AdminLayout";
 import ToastContainer from "./components/Toast";
 import HomePage from "./pages/HomePage";
 import AuthOnboardingPage from "./pages/AuthOnboardingPage";
+import BrowsePage from "./pages/BrowsePage";
 import MovieDetailPage from "./pages/MovieDetailPage";
 import ChatAIPage from "./pages/ChatAIPage";
 import ProfilePage from "./pages/ProfilePage";
 import SystemPageWrapper from "./pages/SystemPageWrapper";
-import AdminOverviewPage from "./pages/admin/AdminOverviewPage";
-import AdminMoviesPage from "./pages/admin/AdminMoviesPage";
-import AdminUsersPage from "./pages/admin/AdminUsersPage";
 
 export default function App() {
   // Smooth scroll bằng Lenis (tôn trọng prefers-reduced-motion và dọn sạch khi unmount)
@@ -51,6 +49,7 @@ export default function App() {
             <Route path="/" element={<HomePage />} />
             <Route path="/auth" element={<AuthOnboardingPage />} />
             <Route path="/onboarding" element={<AuthOnboardingPage />} />
+            <Route path="/browse" element={<BrowsePage />} />
             <Route path="/movie/:id" element={<MovieDetailPage />} />
             <Route path="/chat" element={<ChatAIPage />} />
             <Route path="/me/profile" element={<ProfilePage />} />
@@ -59,9 +58,8 @@ export default function App() {
 
           {/* WEB QUẢN TRỊ VIÊN (ADMIN CONSOLE) */}
           <Route path="/admin" element={<AdminLayout />}>
-            <Route index element={<AdminOverviewPage />} />
-            <Route path="movies" element={<AdminMoviesPage />} />
-            <Route path="users" element={<AdminUsersPage />} />
+            <Route index element={<Navigate to="/admin/system" replace />} />
+            {/* Phim và người dùng quản lý trong SQLAdmin của backend (Task A8), ghi thẳng vào CSDL */}
             <Route path="system" element={<SystemPageWrapper />} />
           </Route>
 

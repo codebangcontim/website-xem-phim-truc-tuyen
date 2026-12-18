@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import gsap from "gsap";
 import { ArrowRight, Info, MessageSquareText, Play, RefreshCw } from "lucide-react";
+import { fetchSimilar, findMovies } from "../api/accountApi";
 import { getRecommendations, getSimilarMoviesLocal } from "../api/cinematchApi";
-import { FEATURED_MOVIES, GENRE_VI_MAP } from "../data/featuredCatalog";
+import { enrichMovieRecord, FEATURED_MOVIES, GENRE_VI_MAP } from "../data/featuredCatalog";
 import { useUserSession } from "../context/UserSessionContext";
-import MovieCard from "../components/MovieCard";
 import MovieRow from "../components/MovieRow";
 import MovieThumb from "../components/MovieThumb";
 import { displayTitle } from "../lib/movieText";
@@ -17,10 +17,36 @@ const CHAT_PROMPTS = [
   "Phim khoa học viễn tưởng giống The Matrix",
 ];
 
+const ROW_SIZE = 16;
+const browse = async (params) => (await findMovies({ limit: 40, ...params })).items;
+
+const SeeAll = ({ to }) => (
+  <Link to={to} className="hm-all">
+    Xem tất cả
+  </Link>
+);
+
+/** Lấy phim từ kho (9.734 phim); mất kết nối thì dùng tạm 40 phim nổi bật có sẵn trên máy. */
+function useMovies(load, fallback, key) {
+  const [movies, setMovies] = useState([]);
+  useEffect(() => {
+    let active = true;
+    load()
+      .then((items) => items.map(enrichMovieRecord))
+      .catch(fallback)
+      .then((items) => active && setMovies(items));
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return movies;
+}
+
 const byRating = (a, b) => (b.rating || 0) - (a.rating || 0);
 
 export default function HomePage() {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const queryText = (searchParams.get("q") || "").trim();
 
   const {
@@ -29,12 +55,13 @@ export default function HomePage() {
     dislikedIds,
     preferredGenres,
     previousTop10Ids,
-    catalogMovies,
+    interactions,
     rememberMovies,
     updatePreviousTop10,
     getMovieById,
     favorites,
     profileAnalytics,
+    trackTop10,
   } = useUserSession();
 
   const [recState, setRecState] = useState({
@@ -82,6 +109,7 @@ export default function HomePage() {
     }
     updatePreviousTop10(newIds);
     rememberMovies(res.items);
+    trackTop10(res.items, res.model_version);
 
     setRecState({
       loading: false,
@@ -98,6 +126,7 @@ export default function HomePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [payloadKey]);
 
+  const heroReady = recState.items.length > 0 || !recState.loading;
   // Hero entrance một lần duy nhất khi tải trang (GSAP + tôn trọng prefers-reduced-motion)
   useEffect(() => {
     if (queryText || !heroBoxRef.current) return undefined;
@@ -116,38 +145,47 @@ export default function HomePage() {
       return () => ctx.revert();
     });
     return () => mm.revert();
-  }, [queryText]);
+  }, [queryText, heroReady]);
 
-  // Phim bạn thích gần nhất (≥ 4 sao) làm mốc cho các hàng "Vì bạn thích …"
-  const anchorLikedMovies = useMemo(() => {
-    const likedEntries = Object.entries(ratings)
-      .map(([id, r]) => [Number(id), Number(r)])
-      .filter(([, r]) => r >= 4.0);
-    const found = [];
-    for (let i = likedEntries.length - 1; i >= 0 && found.length < 2; i -= 1) {
-      const m = getMovieById(likedEntries[i][0]);
-      if (m && FEATURED_MOVIES.some((f) => f.movie_id === m.movie_id)) found.push(m);
-    }
-    return found;
-  }, [ratings, getMovieById]);
+  const hidden = useMemo(() => new Set(dislikedIds), [dislikedIds]);
+  const featured = (filter) => () => FEATURED_MOVIES.filter(filter).sort(byRating).slice(0, ROW_SIZE);
 
-  const becauseYouLikedRows = useMemo(() => {
-    const excluded = new Set([...dislikedIds, ...Object.keys(ratings).map(Number)]);
-    return anchorLikedMovies
-      .map((anchor) => ({
-        anchor,
-        movies: getSimilarMoviesLocal(anchor, 14)
-          .filter((m) => !excluded.has(m.movie_id))
-          .slice(0, 10)
-          .map((m) => ({ ...m, reason: `Cùng thể loại với «${displayTitle(anchor.title)}»` })),
-      }))
-      .filter((row) => row.movies.length >= 4);
-  }, [anchorLikedMovies, dislikedIds, ratings]);
+  // Hai phim bạn thích gần nhất (≥ 4 sao) làm mốc cho hàng "Vì bạn thích …"
+  const anchors = useMemo(() => {
+    const liked = Object.entries(ratings)
+      .filter(([, r]) => Number(r) >= 4)
+      .map(([id]) => Number(id));
+    const recent = interactions.filter((ev) => liked.includes(ev.movieId)).map((ev) => ev.movieId);
+    return [...new Set([...recent, ...liked.reverse()])].slice(0, 2);
+  }, [ratings, interactions]);
 
-  const visibleCatalog = useMemo(() => {
-    const excluded = new Set(dislikedIds);
-    return catalogMovies.filter((m) => !excluded.has(m.movie_id));
-  }, [catalogMovies, dislikedIds]);
+  const [similarRows, setSimilarRows] = useState([]);
+  const anchorKey = anchors.join(",");
+  useEffect(() => {
+    let active = true;
+    Promise.all(
+      anchors.map(async (id) => {
+        const anchor = getMovieById(id);
+        if (!anchor) return null;
+        const movies = await fetchSimilar(id, 20).catch(() => getSimilarMoviesLocal(anchor, 14));
+        return { anchor, movies: movies.map(enrichMovieRecord) };
+      })
+    ).then((rows) => active && setSimilarRows(rows.filter(Boolean)));
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchorKey]);
+
+  const becauseYouLikedRows = similarRows
+    .map(({ anchor, movies }) => ({
+      anchor,
+      movies: movies
+        .filter((m) => !hidden.has(m.movie_id) && !ratings[m.movie_id])
+        .slice(0, ROW_SIZE)
+        .map((m) => ({ ...m, reason: `Nội dung gần với «${displayTitle(anchor.title)}»` })),
+    }))
+    .filter((row) => row.movies.length >= 4);
 
   const myListMovies = useMemo(
     () => favorites.map((id) => getMovieById(id)).filter(Boolean),
@@ -155,176 +193,126 @@ export default function HomePage() {
   );
 
   // Hai thể loại hợp gu nhất (từ hồ sơ sở thích), mỗi thể loại một hàng
-  const genreRows = useMemo(() => {
-    const topGenres = profileAnalytics.genreChartData
+  const topGenres = useMemo(() => {
+    const fromProfile = profileAnalytics.genreChartData
       .filter((g) => g.score > 0 && g.genre !== "IMAX")
-      .slice(0, 2)
       .map((g) => g.genre);
-    const seenGenres = topGenres.length ? topGenres : preferredGenres.slice(0, 2);
-    return seenGenres
-      .map((genre) => {
-        const vi = GENRE_VI_MAP[genre] || genre;
-        return {
-          genre,
-          title: `Phim ${vi.toLowerCase()} hợp gu bạn`,
-          movies: visibleCatalog
-            .filter((m) => (m.genres || []).includes(genre))
-            .sort(byRating)
-            .slice(0, 12)
-            .map((m) => ({ ...m, reason: `Bạn hay xem phim ${vi.toLowerCase()}` })),
-        };
-      })
-      .filter((row) => row.movies.length >= 4);
-  }, [profileAnalytics.genreChartData, preferredGenres, visibleCatalog]);
+    return (fromProfile.length ? fromProfile : preferredGenres).slice(0, 2);
+  }, [profileAnalytics.genreChartData, preferredGenres]);
 
-  const shortMovies = useMemo(
-    () =>
-      visibleCatalog
-        .filter((m) => Number(m.runtime) > 0 && Number(m.runtime) <= 120)
-        .sort(byRating)
-        .slice(0, 12)
-        .map((m) => ({ ...m, reason: `Dài ${Math.round(m.runtime)} phút` })),
-    [visibleCatalog]
+  const genreMovies = [
+    useMovies(
+      async () => (topGenres[0] ? browse({ genre: topGenres[0] }) : []),
+      featured((m) => m.genres.includes(topGenres[0])),
+      topGenres[0]
+    ),
+    useMovies(
+      async () => (topGenres[1] ? browse({ genre: topGenres[1] }) : []),
+      featured((m) => m.genres.includes(topGenres[1])),
+      topGenres[1]
+    ),
+  ];
+  const visible = (movies) => movies.filter((m) => !hidden.has(m.movie_id)).slice(0, ROW_SIZE);
+  const genreRows = topGenres
+    .map((genre, i) => {
+      const vi = (GENRE_VI_MAP[genre] || genre).toLowerCase();
+      return {
+        genre,
+        title: `Phim ${vi} hợp gu bạn`,
+        movies: visible(genreMovies[i].filter((m) => !ratings[m.movie_id])).map((m) => ({
+          ...m,
+          reason: `Bạn hay xem phim ${vi}`,
+        })),
+      };
+    })
+    .filter((row) => row.movies.length >= 4);
+
+  const shortMovies = visible(
+    useMovies(
+      () => browse({ max_runtime: 100 }),
+      featured((m) => m.runtime > 0 && m.runtime <= 100),
+      "short"
+    )
+  ).map((m) => ({ ...m, reason: `Dài ${Math.round(m.runtime)} phút` }));
+  const trendingMovies = visible(
+    useMovies(() => browse({ sort: "popular" }), featured(() => true), "popular")
+  );
+  const classicMovies = visible(
+    useMovies(
+      () => browse({ to_year: 1979 }),
+      featured((m) => m.year && m.year < 1980),
+      "classic"
+    )
   );
 
-  const classicMovies = useMemo(
-    () =>
-      visibleCatalog
-        .filter((m) => Number(m.year) > 0 && Number(m.year) < 2000)
-        .sort(byRating)
-        .slice(0, 12),
-    [visibleCatalog]
-  );
-
-  const trendingMovies = useMemo(() => {
-    return [...visibleCatalog]
-      .sort((a, b) => Number(Boolean(b.isCustomAdmin)) - Number(Boolean(a.isCustomAdmin)) || b.rating - a.rating)
-      .slice(0, 12)
-      .map((m) => ({
-        ...m,
-        reason: m.isCustomAdmin
-          ? "Phim mới cập nhật từ kho CineMatch"
-          : "Được nhiều người xem chấm điểm cao",
-      }));
-  }, [visibleCatalog]);
-
-  const searchResults = useMemo(() => {
-    if (!queryText) return [];
-    const lower = queryText.toLowerCase();
-    return catalogMovies.filter((m) => {
-      const inTitle = m.title.toLowerCase().includes(lower);
-      const inGenres = m.genres.some(
-        (g) =>
-          g.toLowerCase().includes(lower) ||
-          (GENRE_VI_MAP[g] || "").toLowerCase().includes(lower)
-      );
-      const inOverview = (m.overview || "").toLowerCase().includes(lower);
-      return inTitle || inGenres || inOverview;
-    });
-  }, [catalogMovies, queryText]);
-
-  const heroMovie = useMemo(() => {
-    const firstWithArt = recState.items.find((m) => m.backdropUrl || m.thumbnailUrl);
-    return recState.items[0] || firstWithArt || FEATURED_MOVIES[0];
-  }, [recState.items]);
+  // Chờ có Top 10 rồi mới hiện, tránh nháy một phim khác trong lúc tải
+  const heroMovie = recState.items[0] || (recState.loading ? null : FEATURED_MOVIES[0]);
 
   const hasPersonalSignals =
     Object.keys(ratings).length > 0 || preferredGenres.length > 0;
 
-  if (queryText) {
-    return (
-      <div className="nf-main-wrap nf-page-offset">
-        <div className="nf-row-header">
-          <div>
-            <h1 className="nf-row-title" style={{ fontSize: "1.6rem" }}>
-              Kết quả tìm kiếm cho «{queryText}» ({searchResults.length})
-            </h1>
-            <p className="nf-row-sub">
-              Tìm trực tiếp trong kho phim CineMatch theo tên, thể loại hoặc nội dung.
-            </p>
-          </div>
-          <button
-            type="button"
-            className="nf-btn nf-btn-outline nf-btn-sm"
-            onClick={() => setSearchParams({})}
-          >
-            Quay lại Trang chủ
-          </button>
-        </div>
-
-        {searchResults.length === 0 ? (
-          <div className="nf-panel" style={{ textAlign: "center", padding: 48 }}>
-            <p style={{ color: "var(--nf-text-secondary)", marginBottom: 18 }}>
-              Không tìm thấy phim trùng khớp chính xác. Hãy mô tả tự nhiên với Chat AI để tìm theo tâm trạng hoặc nội dung.
-            </p>
-            <Link to="/chat" className="nf-btn nf-btn-red">
-              <MessageSquareText size={16} /> Mở Chat AI tìm phim
-            </Link>
-          </div>
-        ) : (
-          <div className="nf-grid">
-            {searchResults.map((m) => (
-              <MovieCard
-                key={m.movie_id}
-                movie={m}
-                showReason={false}
-                sourceContext="search"
-                inGrid
-              />
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  const heroYear = heroMovie.year || (String(heroMovie.title).match(/\((\d{4})\)/) || [])[1];
+  // Link tìm kiếm cũ (/?q=...) nay nằm ở trang Kho phim
+  if (queryText) return <Navigate to={`/browse?q=${encodeURIComponent(queryText)}`} replace />;
 
   return (
     <div className="hm">
       {/* HERO: phim số 1 trong Top 10 */}
-      <section className="nf-hero">
-        <MovieThumb movie={heroMovie} className="nf-hero-backdrop" preferHighRes variant="backdrop" />
-        <div className="nf-hero-vignette" />
-
-        <div className="nf-hero-content">
-          <div ref={heroBoxRef} className="nf-hero-box">
-            <p className="hm-hero-label hero-stagger">
-              {hasPersonalSignals ? "Số 1 trong Top 10 của bạn" : "Gợi ý hôm nay trên CineMatch"}
-            </p>
-
-            <h1 className="nf-hero-title hero-stagger">{displayTitle(heroMovie.title)}</h1>
-
-            <div className="nf-hero-meta hero-stagger">
-              {heroYear && <span>{heroYear}</span>}
-              {heroMovie.runtime && <span>{Math.round(heroMovie.runtime)} phút</span>}
-              <span style={{ color: "var(--nf-text-secondary)", fontWeight: 500 }}>
-                {(heroMovie.genres || [])
-                  .filter((g) => g !== "IMAX")
-                  .slice(0, 3)
-                  .map((g) => GENRE_VI_MAP[g] || g)
-                  .join(" • ")}
-              </span>
+      <section className="hm-hero" aria-busy={!heroMovie}>
+        {heroMovie && (
+          <>
+            {/* Nền: chính poster làm nhoè để lấy màu, không dùng ảnh kéo giãn */}
+            <div className="hm-hero__bg" key={heroMovie.movie_id} aria-hidden="true">
+              <MovieThumb movie={heroMovie} className="" />
             </div>
-
-            {heroMovie.reason && (
-              <div className="nf-hero-reason hero-stagger">{heroMovie.reason}</div>
-            )}
-
-            <p className="nf-hero-overview hero-stagger">{heroMovie.overview}</p>
-
-            <div className="hero-stagger" style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-              <Link to={`/movie/${heroMovie.movie_id}`} className="nf-btn nf-btn-white">
-                <Play size={18} fill="currentColor" />
-                Xem trailer
-              </Link>
-              <Link to={`/movie/${heroMovie.movie_id}`} className="nf-btn nf-btn-secondary">
-                <Info size={18} />
-                Thông tin phim
+            <div ref={heroBoxRef} className="hm-hero__inner">
+              <div className="hm-hero__text">
+                <p className="hm-hero-label hero-stagger">
+                  {hasPersonalSignals ? "Số 1 trong Top 10 của bạn" : "Gợi ý hôm nay trên CineMatch"}
+                </p>
+                <h1 className="nf-hero-title hero-stagger">{displayTitle(heroMovie.title)}</h1>
+                <div className="nf-hero-meta hero-stagger">
+                  {heroMovie.year && <span>{heroMovie.year}</span>}
+                  {heroMovie.runtime && <span>{Math.round(heroMovie.runtime)} phút</span>}
+                  <span className="hm-hero__genres">
+                    {(heroMovie.genres || [])
+                      .filter((g) => g !== "IMAX")
+                      .slice(0, 3)
+                      .map((g) => GENRE_VI_MAP[g] || g)
+                      .join(" • ")}
+                  </span>
+                </div>
+                {heroMovie.reason && (
+                  <div className="nf-hero-reason hero-stagger">{heroMovie.reason}</div>
+                )}
+                {heroMovie.overview && (
+                  <p className="nf-hero-overview hero-stagger">{heroMovie.overview}</p>
+                )}
+                <div className="hm-hero__actions hero-stagger">
+                  {heroMovie.trailerId && (
+                    <Link to={`/movie/${heroMovie.movie_id}`} className="nf-btn nf-btn-white">
+                      <Play size={18} fill="currentColor" aria-hidden="true" />
+                      Xem trailer
+                    </Link>
+                  )}
+                  <Link
+                    to={`/movie/${heroMovie.movie_id}`}
+                    className={`nf-btn ${heroMovie.trailerId ? "nf-btn-secondary" : "nf-btn-white"}`}
+                  >
+                    <Info size={18} aria-hidden="true" />
+                    Thông tin phim
+                  </Link>
+                </div>
+              </div>
+              <Link
+                to={`/movie/${heroMovie.movie_id}`}
+                className="hm-hero__poster"
+                aria-label={displayTitle(heroMovie.title)}
+              >
+                <MovieThumb movie={heroMovie} className="" large />
               </Link>
             </div>
-          </div>
-        </div>
+          </>
+        )}
       </section>
 
       {/* CÁC HÀNG PHIM */}
@@ -333,18 +321,17 @@ export default function HomePage() {
           title="Top 10 dành cho bạn hôm nay"
           subtitle={
             hasPersonalSignals
-              ? "Xếp theo gu của bạn, mỗi phim kèm lý do. Hai phim cuối giúp bạn thử thể loại mới."
+              ? "Xếp theo gu của bạn. Hai phim cuối giúp bạn thử thể loại mới."
               : "Chọn vài phim bạn thích để danh sách này thành của riêng bạn."
           }
           movies={recState.items}
           ranked
           newlyEnteredIds={newlyEnteredIds}
-          showReason
           sourceContext="top10_home"
           actionSlot={
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               {!hasPersonalSignals && (
-                <Link to="/auth" className="nf-btn nf-btn-red nf-btn-sm">
+                <Link to="/onboarding" className="nf-btn nf-btn-red nf-btn-sm">
                   Chọn phim bạn thích
                 </Link>
               )}
@@ -365,7 +352,6 @@ export default function HomePage() {
           <MovieRow
             title="Danh sách của tôi"
             movies={myListMovies}
-            showReason={false}
             sourceContext="my_list_home"
           />
         )}
@@ -398,7 +384,6 @@ export default function HomePage() {
             key={row.anchor.movie_id}
             title={`Vì bạn thích ${displayTitle(row.anchor.title)}`}
             movies={row.movies}
-            showReason
             sourceContext="because_you_liked"
           />
         ))}
@@ -408,31 +393,29 @@ export default function HomePage() {
             key={row.genre}
             title={row.title}
             movies={row.movies}
-            showReason
             sourceContext={`genre_${row.genre}`}
+            actionSlot={<SeeAll to={`/browse?genre=${encodeURIComponent(row.genre)}`} />}
           />
         ))}
 
         <MovieRow
-          title="Xem trọn trong 2 tiếng"
-          subtitle="Phim dưới 120 phút, xếp theo điểm của người xem."
+          title="Phim hay dưới 100 phút"
           movies={shortMovies}
-          showReason
           sourceContext="short_runtime"
         />
 
         <MovieRow
           title="Thịnh hành trên CineMatch"
           movies={trendingMovies}
-          showReason={false}
           sourceContext="trending"
+          actionSlot={<SeeAll to="/browse" />}
         />
 
         <MovieRow
-          title="Kinh điển trước năm 2000"
+          title="Kinh điển trước năm 1980"
           movies={classicMovies}
-          showReason={false}
           sourceContext="classics"
+          actionSlot={<SeeAll to="/browse?year=cu&sort=rating" />}
         />
       </div>
     </div>

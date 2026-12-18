@@ -5,6 +5,7 @@ import { useUserSession } from "../context/UserSessionContext";
 
 const NAV_ITEMS = [
   { to: "/", label: "Trang chủ", end: true },
+  { to: "/browse", label: "Kho phim" },
   { to: "/chat", label: "Chat AI" },
   { to: "/me/profile", label: "Hồ sơ sở thích" },
 ];
@@ -12,7 +13,7 @@ const NAV_ITEMS = [
 const linkClass = (base) => ({ isActive }) => `${base} ${isActive ? "active" : ""}`;
 
 export default function Navbar() {
-  const { user } = useUserSession();
+  const { user, isAccount } = useUserSession();
   const [searchText, setSearchText] = useState("");
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -30,7 +31,7 @@ export default function Navbar() {
   // Khi menu điện thoại mở: khoá cuộn nền, Esc để đóng, tự đóng nếu màn hình đủ rộng
   useEffect(() => {
     if (!menuOpen) return undefined;
-    const wide = window.matchMedia("(min-width: 861px)");
+    const wide = window.matchMedia("(min-width: 961px)");
     const onKey = (e) => {
       if (e.key !== "Escape") return;
       setMenuOpen(false);
@@ -55,7 +56,8 @@ export default function Navbar() {
     e.preventDefault();
     const q = searchText.trim();
     closeMenu();
-    navigate(q ? `/?q=${encodeURIComponent(q)}` : "/");
+    setSearchText("");
+    navigate(q ? `/browse?q=${encodeURIComponent(q)}` : "/browse");
   };
 
   const searchForm = (id) => (
@@ -72,7 +74,7 @@ export default function Navbar() {
     </form>
   );
 
-  const account = user ? (
+  const account = isAccount ? (
     <Link to="/me/profile" className="nf-avatar-btn" onClick={closeMenu} title="Mở hồ sơ của bạn">
       <span className="nf-avatar-square" aria-hidden="true">
         {(user.name || "C").charAt(0).toUpperCase()}

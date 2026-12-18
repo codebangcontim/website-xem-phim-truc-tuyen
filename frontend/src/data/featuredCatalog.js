@@ -731,17 +731,15 @@ export function enrichMovieRecord(raw) {
     movie_id: mid,
     tmdb_id: raw.tmdb_id ?? local?.tmdb_id ?? null,
     title: raw.title || local?.title || `Phim #${mid}`,
-    year: local?.year || (yearMatch ? Number(yearMatch[1]) : null),
+    year: local?.year || raw.year || (yearMatch ? Number(yearMatch[1]) : null),
     genres: genres.length ? genres : local?.genres || [],
-    runtime: raw.runtime ?? local?.runtime ?? 105,
-    rating: local?.rating ?? raw.rating ?? 4.0,
-    score: raw.score ?? local?.rating ?? 4.0,
-    director: raw.director || local?.director || "Đang cập nhật từ TMDB",
-    cast: raw.cast || local?.cast || [],
-    overview:
-      raw.overview ||
-      local?.overview ||
-      `Bộ phim thuộc thể loại ${genres.map((g) => GENRE_VI_MAP[g] || g).join(", ") || "tổng hợp"} nằm trong kho dữ liệu CineMatch.`,
+    runtime: raw.runtime ?? local?.runtime ?? null,
+    rating: local?.rating ?? raw.rating ?? null,
+    score: raw.score ?? local?.rating ?? null,
+    director: raw.director || local?.director || null,
+    cast: raw.cast?.length ? raw.cast : local?.cast || [],
+    // Ưu tiên tóm tắt tiếng Việt của 40 phim nổi bật; kho chưa có bản đọc được thì để trống
+    overview: local?.overview || raw.overview || "",
     trailerId,
     posterUrl: raw.poster_url || raw.posterUrl || local?.posterUrl || POSTER_URL_MAP[String(mid)] || null,
     backdropUrl: raw.backdropUrl || thumbMax,

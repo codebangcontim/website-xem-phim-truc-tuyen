@@ -1,33 +1,24 @@
 import React, { useEffect, useState } from "react";
 import { GENRE_VI_MAP } from "../data/featuredCatalog";
 
+/** Bản nét hơn của cùng một poster (TMDB w780, Amazon 800px) cho chỗ hiện to. */
+function largePoster(url) {
+  return url?.replace("/t/p/w342/", "/t/p/w780/").replace("_UX400_", "_UX800_");
+}
+
 /**
- * Hiển thị ảnh phim chuẩn rạp:
- * - `variant="poster"` (mặc định cho thẻ phim): ưu tiên poster dọc 2:3 chính thức (`posterUrl`),
- *   dự phòng sang `thumbnailUrl` rồi poster điện ảnh tối giản nếu chưa có ảnh.
- * - `variant="backdrop"` (cho Billboard Hero): ưu tiên ảnh ngang 16:9 (`backdropUrl`).
+ * Poster dọc 2:3 của phim; lỗi thì thử ảnh trailer, rồi tới thẻ chữ.
+ * `large`: dùng khi ảnh hiện rộng hơn khoảng 200px, tải ngay và lấy bản nét.
  */
-export default function MovieThumb({
-  movie,
-  className = "nf-thumb-img",
-  preferHighRes = false,
-  variant = "poster",
-}) {
-  const posterSrc = movie?.posterUrl || movie?.poster_url || null;
-  const backdropSrc = movie?.backdropUrl || null;
-  const thumbSrc = movie?.thumbnailUrl || null;
-
-  const candidates =
-    variant === "backdrop"
-      ? (preferHighRes ? [backdropSrc, thumbSrc, posterSrc] : [thumbSrc, backdropSrc, posterSrc]).filter(Boolean)
-      : [posterSrc, thumbSrc, backdropSrc].filter(Boolean);
-
+export default function MovieThumb({ movie, className = "nf-thumb-img", large = false }) {
+  const poster = movie?.posterUrl || movie?.poster_url || null;
+  const candidates = [large && largePoster(poster), poster, movie?.thumbnailUrl].filter(Boolean);
   const primarySrc = candidates[0] || null;
   const [idx, setIdx] = useState(0);
 
   useEffect(() => {
     setIdx(0);
-  }, [primarySrc, movie?.movie_id, variant]);
+  }, [primarySrc, movie?.movie_id]);
 
   const currentSrc = candidates[idx] || null;
 
@@ -64,9 +55,13 @@ export default function MovieThumb({
       src={currentSrc}
       alt={movie?.title || "Poster phim"}
       className={className}
-      loading={preferHighRes ? "eager" : "lazy"}
+      loading={large ? "eager" : "lazy"}
       referrerPolicy="no-referrer"
       onError={handleError}
+      onLoad={(e) => {
+        // YouTube trả ảnh xám 120x90 thay vì báo lỗi khi video không có ảnh bìa
+        if (e.currentTarget.naturalWidth <= 120) handleError();
+      }}
     />
   );
 }

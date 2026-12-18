@@ -1,8 +1,15 @@
-import React from "react";
-import { Outlet } from "react-router-dom";
+import React, { useLayoutEffect } from "react";
+import { Outlet, useLocation, useNavigationType } from "react-router-dom";
 import Navbar from "../components/Navbar";
 
 export default function UserLayout() {
+  // Mở trang mới thì về đầu trang; bấm Back thì giữ vị trí cũ
+  const { pathname } = useLocation();
+  const navigationType = useNavigationType();
+  useLayoutEffect(() => {
+    if (navigationType !== "POP") window.scrollTo(0, 0);
+  }, [pathname, navigationType]);
+
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
       <Navbar />
@@ -17,7 +24,7 @@ export default function UserLayout() {
             </span>
             <span>Xem trailer và chọn phim theo gu của bạn</span>
           </div>
-          <div>Trailer hợp lệ từ YouTube · Tôn trọng quyền riêng tư người dùng</div>
+          <div>Thông tin và poster phim từ TMDB · Trailer từ YouTube</div>
         </div>
       </footer>
     </div>

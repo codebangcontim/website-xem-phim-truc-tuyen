@@ -132,6 +132,8 @@ function ChatTurn({ turn, innerRef, onRate }) {
 export default function ChatAIPage() {
   const {
     user,
+    isAccount,
+    historyOn,
     ratings,
     dislikedIds,
     preferredGenres,
@@ -153,17 +155,16 @@ export default function ChatAIPage() {
     setPending(text);
     setInput("");
 
-    const res = await sendChatMessage({
+    const payload = {
       message: text,
-      user_id: user?.id || null,
       user_ratings: ratings,
       disliked_movie_ids: dislikedIds,
       preferred_genres: preferredGenres,
       allow_adult: Boolean(user?.allowAdult),
-      birth_year: user?.birthYear || null,
       top_n: 5,
       use_llm: true,
-    });
+    };
+    const res = await sendChatMessage(payload, { record: isAccount && historyOn });
 
     if (res.movies?.length) {
       rememberMovies(res.movies);
