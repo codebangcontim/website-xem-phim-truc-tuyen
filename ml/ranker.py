@@ -54,7 +54,7 @@ class CineMatchRanker:
         X = df[self.feature_cols]
         y = df["label"].to_numpy(dtype=np.int32)
 
-        ranker = lgb.LGBMRanker(eval_at=[10], **self.params)
+        ranker = lgb.LGBMRanker(**self.params)
         ranker.fit(X, y, group=groups)
         self.booster_ = ranker.booster_
         return self

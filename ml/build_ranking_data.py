@@ -221,6 +221,24 @@ class HistoricalFeatureContext:
     user_recent_genres: dict[int, list[set[str]]]
 
 
+# Chuẩn hoá tên thể loại đồng nghĩa giữa MovieLens và TMDB để tránh đếm trùng 2 cột cùng nghĩa
+GENRE_ALIAS_MAP: dict[str, str] = {
+    "Science Fiction": "Sci-Fi",
+    "Children": "Family",
+}
+
+
+def normalize_genre_set(raw_genres: str | None) -> set[str]:
+    text = str(raw_genres or "")
+    out: set[str] = set()
+    for token in text.split("|"):
+        g = token.strip()
+        if not g or g == "(no genres listed)":
+            continue
+        out.add(GENRE_ALIAS_MAP.get(g, g))
+    return out
+
+
 def build_feature_context(
     movies_df: pd.DataFrame,
     history_df: pd.DataFrame,
@@ -239,8 +257,7 @@ def build_feature_context(
     for row in movies_df.itertuples(index=False):
         mid = int(row.movie_id)
         g_raw = str(getattr(row, "genres_all", None) or getattr(row, "genres", "") or "")
-        g_set = {g.strip() for g in g_raw.split("|") if g.strip() and g.strip() != "(no genres listed)"}
-        movie_genres[mid] = g_set
+        movie_genres[mid] = normalize_genre_set(g_raw)
         rt = getattr(row, "runtime", 105.0)
         movie_runtime[mid] = float(rt) if pd.notna(rt) else 105.0
 

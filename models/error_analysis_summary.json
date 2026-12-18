@@ -8,17 +8,17 @@
     {
       "bucket": "1. Ít dữ liệu (<= 20 phim)",
       "num_users": 66,
-      "ndcg_at_10": 0.0883
+      "ndcg_at_10": 0.0854
     },
     {
       "bucket": "2. Trung bình (21-60 phim)",
       "num_users": 234,
-      "ndcg_at_10": 0.1177
+      "ndcg_at_10": 0.1113
     },
     {
       "bucket": "3. Nhiều dữ liệu (> 60 phim)",
       "num_users": 292,
-      "ndcg_at_10": 0.1371
+      "ndcg_at_10": 0.137
     }
   ],
   "by_popularity": [
@@ -26,8 +26,8 @@
       "group": "Phim phổ biến - Head (Top 20%, >= 11 lượt chấm)",
       "short_label": "Phim phổ biến (Head)",
       "liked_count": 6479,
-      "hit_count": 566,
-      "recall_at_10": 0.0874
+      "hit_count": 554,
+      "recall_at_10": 0.0855
     },
     {
       "group": "Phim đuôi dài - Long-tail (80% kho phim ít lượt chấm)",
@@ -41,79 +41,79 @@
     {
       "genre": "Drama",
       "liked_count": 5177,
-      "hit_count": 325,
-      "recall_at_10": 0.0628,
-      "recall_pct": 6.28
+      "hit_count": 311,
+      "recall_at_10": 0.0601,
+      "recall_pct": 6.01
     },
     {
       "genre": "Comedy",
       "liked_count": 3468,
-      "hit_count": 146,
-      "recall_at_10": 0.0421,
-      "recall_pct": 4.21
+      "hit_count": 141,
+      "recall_at_10": 0.0407,
+      "recall_pct": 4.07
     },
     {
       "genre": "Thriller",
       "liked_count": 2829,
-      "hit_count": 229,
-      "recall_at_10": 0.0809,
-      "recall_pct": 8.09
+      "hit_count": 231,
+      "recall_at_10": 0.0817,
+      "recall_pct": 8.17
     },
     {
       "genre": "Action",
       "liked_count": 2637,
-      "hit_count": 223,
-      "recall_at_10": 0.0846,
-      "recall_pct": 8.46
+      "hit_count": 215,
+      "recall_at_10": 0.0815,
+      "recall_pct": 8.15
     },
     {
       "genre": "Adventure",
       "liked_count": 2362,
-      "hit_count": 180,
-      "recall_at_10": 0.0762,
-      "recall_pct": 7.62
+      "hit_count": 178,
+      "recall_at_10": 0.0754,
+      "recall_pct": 7.54
     },
     {
       "genre": "Crime",
       "liked_count": 2102,
-      "hit_count": 175,
-      "recall_at_10": 0.0833,
-      "recall_pct": 8.33
+      "hit_count": 168,
+      "recall_at_10": 0.0799,
+      "recall_pct": 7.99
     },
     {
       "genre": "Romance",
       "liked_count": 1954,
-      "hit_count": 103,
-      "recall_at_10": 0.0527,
-      "recall_pct": 5.27
+      "hit_count": 104,
+      "recall_at_10": 0.0532,
+      "recall_pct": 5.32
     },
     {
       "genre": "Sci-Fi",
-      "liked_count": 1456,
-      "hit_count": 125,
-      "recall_at_10": 0.0859,
-      "recall_pct": 8.59
-    },
-    {
-      "genre": "Science Fiction",
-      "liked_count": 1393,
-      "hit_count": 115,
-      "recall_at_10": 0.0826,
-      "recall_pct": 8.26
+      "liked_count": 1543,
+      "hit_count": 132,
+      "recall_at_10": 0.0855,
+      "recall_pct": 8.55
     },
     {
       "genre": "Fantasy",
       "liked_count": 1286,
-      "hit_count": 81,
-      "recall_at_10": 0.063,
-      "recall_pct": 6.3
+      "hit_count": 80,
+      "recall_at_10": 0.0622,
+      "recall_pct": 6.22
+    },
+    {
+      "genre": "Mystery",
+      "liked_count": 1094,
+      "hit_count": 73,
+      "recall_at_10": 0.0667,
+      "recall_pct": 6.67
     }
   ],
   "error_types": [
     {
       "category": "Đề xuất trúng phim người dùng chấm cao (>= 4.0)",
-      "count": 566,
-      "rate_text": "6.05% (trên tổng phim thích ở T3)"
+      "count": 554,
+      "rate_text": "5.92% (trên tổng phim thích ở T3)"
     },
     {
       "category": "Bỏ sót ở Tầng 1 (chưa lọt vào 100 ứng viên TF-IDF U SVD)",
@@ -122,8 +122,8 @@
     },
     {
       "category": "Bỏ sót ở Tầng 2 (có trong 100 ứng viên nhưng ngoài Top 10 Ranker)",
-      "count": 1291,
-      "rate_text": "13.80% (trên tổng phim thích ở T3)"
+      "count": 1303,
+      "rate_text": "13.93% (trên tổng phim thích ở T3)"
     },
     {
       "category": "Đề xuất nhầm phim bị người dùng chấm thấp (<= 2.5)",
@@ -134,27 +134,27 @@
   "feature_importance": [
     {
       "feature": "collab_score",
-      "gain_pct": 49.23
+      "gain_pct": 48.65
     },
     {
       "feature": "popularity_score",
-      "gain_pct": 25.64
+      "gain_pct": 26.22
     },
     {
       "feature": "content_score",
-      "gain_pct": 11.33
+      "gain_pct": 11.05
     },
     {
       "feature": "recency_feature",
-      "gain_pct": 7.93
+      "gain_pct": 8.17
     },
     {
       "feature": "rating_score",
-      "gain_pct": 5.33
+      "gain_pct": 5.16
     },
     {
       "feature": "user_genre_affinity",
-      "gain_pct": 0.53
+      "gain_pct": 0.75
     },
     {
       "feature": "genre_match",

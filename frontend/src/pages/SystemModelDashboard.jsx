@@ -329,7 +329,7 @@ export default function SystemModelDashboard() {
               <p style={{ margin: "3px 0 0", fontSize: "0.78rem", color: "#9ca3af" }}>
                 {replayMode === "fixed"
                   ? "Đo NDCG@10 của v1 → v4 trên cùng tập kiểm thử tương lai Đợt 5"
-                  : "So sánh mô hình mới v_k (đã retrain) với giữ nguyên bản cũ v_{k-1} trên từng Đợt k+1"}
+                  : "So sánh mô hình mới v(k) (đã huấn luyện lại) với giữ nguyên bản cũ v(k−1) trên từng đợt kế tiếp"}
               </p>
             </div>
             <div style={{ display: "flex", gap: 6 }}>
@@ -370,7 +370,7 @@ export default function SystemModelDashboard() {
                   <Line
                     type="monotone"
                     dataKey="recall_at_10"
-                    name="Recall@10 (Đợt k+1)"
+                    name="Recall@10 (Đợt kế tiếp)"
                     stroke="#60a5fa"
                     strokeWidth={2}
                     strokeDasharray="5 4"
@@ -387,7 +387,7 @@ export default function SystemModelDashboard() {
                   <Line
                     type="monotone"
                     dataKey="ndcg_next_wave"
-                    name="Mô hình mới v_k (đã retrain)"
+                    name="Mô hình mới v(k) (đã huấn luyện lại)"
                     stroke="#46d369"
                     strokeWidth={3}
                     dot={{ r: 5 }}
@@ -395,7 +395,7 @@ export default function SystemModelDashboard() {
                   <Line
                     type="monotone"
                     dataKey="ndcg_prev_same_wave"
-                    name="Giữ bản cũ v_{k-1} (không retrain)"
+                    name="Giữ bản cũ v(k−1) (không huấn luyện lại)"
                     stroke="#e50914"
                     strokeWidth={2.2}
                     strokeDasharray="6 4"
@@ -462,11 +462,19 @@ export default function SystemModelDashboard() {
               <tr>
                 <th style={TH_STYLE}>Phiên bản</th>
                 <th style={TH_STYLE}>Dữ liệu học</th>
-                <th style={TH_STYLE}>Đánh giá</th>
-                <th style={TH_STYLE}>NDCG@10 (k+1)</th>
-                <th style={TH_STYLE}>NDCG@10 (Đợt 5)</th>
-                <th style={TH_STYLE}>Recall@10</th>
-                <th style={TH_STYLE}>Coverage (8+2)</th>
+                <th style={TH_STYLE}>Đợt test</th>
+                <th style={TH_STYLE} title="Chất lượng xếp hạng Top 10 đánh giá trên đợt tương lai kế tiếp">
+                  NDCG@10 (Đợt kế tiếp)
+                </th>
+                <th style={TH_STYLE} title="Chất lượng xếp hạng Top 10 khi cùng đánh giá trên Đợt 5 cố định">
+                  NDCG@10 (Đợt 5)
+                </th>
+                <th style={TH_STYLE} title="Tỷ lệ phim người dùng thích được bắt trúng trong Top 10">
+                  Recall@10
+                </th>
+                <th style={TH_STYLE} title="Độ phủ kho phim khi bật cơ chế 8 khai thác + 2 khám phá">
+                  Coverage (8+2)
+                </th>
                 <th style={TH_STYLE}>Trạng thái Cổng</th>
                 <th style={TH_STYLE}>Smoke Test</th>
               </tr>
@@ -546,7 +554,7 @@ export default function SystemModelDashboard() {
             <ResponsiveContainer>
               <BarChart data={errDist.by_user_activity || []} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
-                <XAxis dataKey="bucket" stroke="#9ca3af" fontSize={11} />
+                <XAxis dataKey="bucket" interval={0} stroke="#9ca3af" fontSize={10.5} />
                 <YAxis stroke="#9ca3af" fontSize={12} />
                 <Tooltip contentStyle={TOOLTIP_STYLE} />
                 <Bar dataKey="ndcg_at_10" name="NDCG@10" fill="#60a5fa" radius={[4, 4, 0, 0]} />
