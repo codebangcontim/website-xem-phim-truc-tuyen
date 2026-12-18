@@ -15,7 +15,7 @@ export default function UserLayout() {
             <span className="nf-wordmark" style={{ fontSize: "1.3rem", marginRight: 12 }}>
               CINEMATCH
             </span>
-            <span>Nền tảng xem phim tích hợp AI khuyến nghị cá nhân hoá (TF-IDF + SVD → LightGBM)</span>
+            <span>Xem trailer và chọn phim theo gu của bạn</span>
           </div>
           <div>Trailer hợp lệ từ YouTube · Tôn trọng quyền riêng tư người dùng</div>
         </div>

@@ -1,0 +1,66 @@
+/**
+ * Chuỗi hiển thị thân thiện cho người xem (không dùng thuật ngữ kỹ thuật).
+ */
+
+/** "Matrix, The (1999)" -> "The Matrix" */
+export function displayTitle(raw) {
+  let t = String(raw || "").replace(/\s*\(\d{4}\)\s*$/, "").trim();
+  const m = t.match(/^(.*), (The|A|An)$/);
+  if (m) t = `${m[2]} ${m[1]}`;
+  return t;
+}
+
+/** Thời gian tương đối tiếng Việt: "vừa xong", "5 phút trước", "hôm qua"... */
+export function relativeTimeVi(iso, now = Date.now()) {
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return "";
+  const sec = Math.max(0, Math.round((now - t) / 1000));
+  if (sec < 60) return "vừa xong";
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min} phút trước`;
+  const hr = Math.round(min / 60);
+  if (hr < 24) return `${hr} giờ trước`;
+  const day = Math.round(hr / 24);
+  if (day === 1) return "hôm qua";
+  if (day < 7) return `${day} ngày trước`;
+  return new Date(t).toLocaleDateString("vi-VN");
+}
+
+function starsFromOutcome(outcome) {
+  const m = String(outcome || "").match(/(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Câu mô tả một tương tác theo lời người dùng.
+ * Trả về { text, short, kind } — kind dùng để chọn biểu tượng.
+ */
+export function describeInteraction(ev) {
+  const title = ev.movieTitle ? `«${displayTitle(ev.movieTitle)}»` : "";
+  switch (ev.action) {
+    case "danh_gia_sao": {
+      const s = starsFromOutcome(ev.outcome);
+      return { kind: "star", text: `Bạn chấm ${s ?? ""} sao cho ${title}`, short: `Bạn chấm ${s ?? ""} sao` };
+    }
+    case "them_yeu_thich":
+      return { kind: "list", text: `Bạn thêm ${title} vào Danh sách của tôi`, short: "Trong Danh sách của tôi" };
+    case "khong_quan_tam":
+      return { kind: "hide", text: `Bạn ẩn ${title} khỏi đề xuất`, short: "Bạn đã ẩn phim này" };
+    case "xem_het_trailer":
+      return { kind: "play", text: `Bạn xem hết trailer ${title}`, short: "Bạn xem hết trailer" };
+    case "xem_chi_tiet_lau":
+      return { kind: "read", text: `Bạn đọc kỹ trang phim ${title}`, short: "Bạn đọc kỹ trang phim" };
+    case "chon_phim_khoi_dong_nguoi":
+      return { kind: "pick", text: `Bạn chọn ${title} khi đăng ký`, short: "Bạn chọn khi đăng ký" };
+    case "hoi_chat_ai": {
+      const q = String(ev.movieTitle || "").replace(/^Hỏi Chat:\s*/, "");
+      return { kind: "chat", text: `Bạn hỏi Chat AI: ${q}`, short: "Bạn hỏi Chat AI" };
+    }
+    case "chat_huu_ich":
+      return { kind: "chat", text: "Bạn đánh dấu một câu trả lời của Chat AI là hữu ích", short: "Chat AI hữu ích" };
+    case "chat_khong_huu_ich":
+      return { kind: "chat", text: "Bạn đánh dấu một câu trả lời của Chat AI là chưa hữu ích", short: "Chat AI chưa hữu ích" };
+    default:
+      return { kind: "other", text: ev.outcome || "Tương tác", short: ev.outcome || "" };
+  }
+}

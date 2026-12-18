@@ -1,28 +1,133 @@
-import React, { useState } from "react";
-import { Link } from "react-router-dom";
-import {
-  Bot,
-  CheckCircle2,
-  Clock,
-  Info,
-  Send,
-  ShieldAlert,
-  ThumbsDown,
-  ThumbsUp,
-} from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { ArrowRight, Send, ThumbsDown, ThumbsUp } from "lucide-react";
 import { sendChatMessage } from "../api/cinematchApi";
 import { GENRE_VI_MAP } from "../data/featuredCatalog";
 import { useUserSession } from "../context/UserSessionContext";
 import MovieThumb from "../components/MovieThumb";
+import { displayTitle } from "../lib/movieText";
+import "./ChatAIPage.css";
 
 const SAMPLE_PROMPTS = [
-  "phim hài nhẹ nhàng, khoảng 90 phút, giống Intouchables",
-  "tối nay hơi buồn, muốn xem phim ấm áp chữa lành dưới 2 tiếng",
-  "phim khoa học viễn tưởng hack não giống The Matrix",
-  "mình chỉ rảnh khoảng 85 phút, gợi ý phim hoạt hình vui vẻ",
-  "phim trinh thám ly kỳ không phải kinh dị, dài tầm 110 phút",
-  "gợi ý phim Mai của Trấn Thành (kiểm thử chặn bịa phim ngoài kho)",
+  "Phim hài nhẹ nhàng, khoảng 90 phút, giống Intouchables",
+  "Tối nay hơi buồn, muốn xem phim ấm áp dưới 2 tiếng",
+  "Phim khoa học viễn tưởng hack não giống The Matrix",
+  "Mình chỉ rảnh 85 phút, gợi ý phim hoạt hình vui vẻ",
+  "Phim trinh thám ly kỳ, không phải kinh dị, tầm 110 phút",
+  "Phim gia đình cuối tuần cả nhà cùng xem được",
 ];
+
+const MOOD_VI = {
+  vui: "vui vẻ",
+  nhe_nhang: "nhẹ nhàng",
+  buon_chua_lanh: "ấm áp, chữa lành",
+  thu_gian: "thư giãn",
+  kich_tinh: "kịch tính",
+  lang_man: "lãng mạn",
+  suy_ngam: "suy ngẫm",
+  dem_khuya: "đêm khuya",
+  gia_dinh: "xem cùng gia đình",
+};
+
+/** Ý định đã tách, viết thành các cụm ngắn dễ đọc. */
+function intentParts(intent = {}) {
+  const parts = (intent.genres || []).map((g) => GENRE_VI_MAP[g] || g);
+  if (intent.mood) parts.push(MOOD_VI[intent.mood] || intent.mood);
+  if (intent.free_minutes) parts.push(`khoảng ${Math.round(intent.free_minutes)} phút`);
+  if (intent.reference_movie) parts.push(`giống ${displayTitle(intent.reference_movie)}`);
+  return parts;
+}
+
+function ChatMovie({ movie }) {
+  // Mô tả mẫu từ máy chủ kèm sẵn thời lượng, đã hiện ở dòng năm · phút nên bỏ đi cho khỏi lặp
+  const desc = String(movie.chat_description || movie.overview || "").replace(/ · Thời lượng \d+ phút/, "");
+  const meta = [movie.year, movie.runtime ? `${Math.round(movie.runtime)} phút` : null]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <li>
+      <Link to={`/movie/${movie.movie_id}`} className="ct-movie">
+        <span className="ct-movie__poster">
+          <MovieThumb movie={movie} className="" />
+        </span>
+        <span className="ct-movie__text">
+          <span className="ct-movie__title">{displayTitle(movie.title)}</span>
+          {meta && <span className="ct-movie__meta">{meta}</span>}
+          <span className="ct-movie__desc">{desc}</span>
+        </span>
+      </Link>
+    </li>
+  );
+}
+
+function ChatTurn({ turn, innerRef, onRate }) {
+  const parts = intentParts(turn.intent);
+  const movies = turn.movies || [];
+  return (
+    <li className="ct-turn" ref={innerRef}>
+      <p className="ct-question">
+        <span className="ct-sr">Bạn hỏi: </span>
+        {turn.query}
+      </p>
+
+      {turn.ok === false ? (
+        <p className="ct-error">{turn.error || "Chưa tìm được phim. Bạn thử hỏi lại nhé."}</p>
+      ) : (
+        <div className="ct-answer">
+          <p className="ct-reply">{turn.reply}</p>
+          {turn.llmUsed && parts.length > 0 && (
+            <p className="ct-understood">Tìm theo: {parts.join(", ")}</p>
+          )}
+
+          <ul className="ct-movies">
+            {movies.map((m) => (
+              <ChatMovie key={m.movie_id} movie={m} />
+            ))}
+          </ul>
+
+          <div className="ct-feedback" role="group" aria-label="Đánh giá câu trả lời">
+            <span className="ct-feedback__ask">Gợi ý này có hợp ý bạn không?</span>
+            <button
+              type="button"
+              className="ct-rate"
+              aria-pressed={turn.feedback === "helpful"}
+              onClick={() => onRate(turn, "helpful")}
+            >
+              <ThumbsUp size={16} aria-hidden="true" /> Hữu ích
+            </button>
+            <button
+              type="button"
+              className="ct-rate"
+              aria-pressed={turn.feedback === "not_helpful"}
+              onClick={() => onRate(turn, "not_helpful")}
+            >
+              <ThumbsDown size={16} aria-hidden="true" /> Không hữu ích
+            </button>
+          </div>
+
+          {/* Bằng chứng cho demo / báo cáo mục 4.5, thu gọn mặc định */}
+          <details className="ct-tech">
+            <summary>Chi tiết kỹ thuật</summary>
+            <dl>
+              <dt>Ý định tách được</dt>
+              <dd>{parts.length ? parts.join(", ") : "Không có"}</dd>
+              <dt>Lời giới thiệu</dt>
+              <dd>
+                {turn.llmUsed
+                  ? "Mô hình ngôn ngữ bên ngoài viết"
+                  : `Mẫu câu có sẵn (${turn.fallbackUsed || "không gọi mô hình ngôn ngữ"})`}
+              </dd>
+              <dt>Mã phim trả về</dt>
+              <dd>{movies.map((m) => m.movie_id).join(", ") || "Không có"}</dd>
+              <dt>Thời gian phản hồi</dt>
+              <dd>{turn.latencyMs} ms</dd>
+            </dl>
+          </details>
+        </div>
+      )}
+    </li>
+  );
+}
 
 export default function ChatAIPage() {
   const {
@@ -37,12 +142,15 @@ export default function ChatAIPage() {
   } = useUserSession();
 
   const [input, setInput] = useState("");
-  const [sending, setSending] = useState(false);
+  const [pending, setPending] = useState(null); // câu hỏi đang chờ trả lời
+  const sending = pending !== null;
+  const latestRef = useRef(null);
+  const firstScroll = useRef(true);
 
   const handleSend = async (customText) => {
     const text = (customText ?? input).trim();
     if (!text || sending) return;
-    setSending(true);
+    setPending(text);
     setInput("");
 
     const res = await sendChatMessage({
@@ -76,260 +184,121 @@ export default function ChatAIPage() {
       feedback: null,
     });
 
-    setSending(false);
+    setPending(null);
   };
 
+  // Bấm lại đúng nút đã chọn thì bỏ qua, tránh cộng tín hiệu nhiều lần
+  const handleRate = (turn, feedback) => {
+    if (turn.feedback !== feedback) rateChatTurn(turn.id, feedback);
+  };
+
+  // Câu hỏi mẫu gửi từ trang chủ qua ?q=... : hỏi ngay một lần rồi xoá khỏi URL
+  const [searchParams, setSearchParams] = useSearchParams();
+  const askedFromUrl = useRef(false);
+  useEffect(() => {
+    const q = (searchParams.get("q") || "").trim();
+    if (!q || askedFromUrl.current) return;
+    askedFromUrl.current = true;
+    setSearchParams({}, { replace: true });
+    handleSend(q);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Đưa câu hỏi mới nhất lên đầu khung nhìn
+  const latestId = chatHistory[0]?.id;
+  useEffect(() => {
+    if (!latestRef.current) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    latestRef.current.scrollIntoView({
+      block: "start",
+      behavior: firstScroll.current || reduced ? "auto" : "smooth",
+    });
+    firstScroll.current = false;
+  }, [latestId, pending]);
+
+  const turns = [...chatHistory].reverse();
+  const isEmpty = turns.length === 0 && !sending;
+
   return (
-    <div className="nf-main-wrap nf-page-offset">
-      <div className="nf-row-header" style={{ marginBottom: 20 }}>
-        <div>
-          <div className="nf-series-mark" style={{ marginBottom: 6 }}>
-            <span className="nf-n-badge">C</span>
-            <span>TRỢ LÝ CHAT AI (RAG 5 BƯỚC · TASK B8)</span>
-          </div>
-          <h1 style={{ margin: 0, fontSize: "1.75rem", fontWeight: 800 }}>
-            Hỏi Chat AI tìm phim trong kho CineMatch
-          </h1>
-          <p className="nf-row-sub">
-            Nói tự nhiên về tâm trạng, thời gian rảnh hoặc phim bạn thích. Học máy CineMatch chọn 100% phim từ CSDL.
-          </p>
-        </div>
-      </div>
+    <section className="ct" aria-labelledby="ct-title">
+      <header className="ct-head">
+        <h1 id="ct-title" className="ct-title">
+          Tìm phim bằng Chat AI
+        </h1>
+        <p className="ct-lead">
+          Nói tâm trạng, thời gian rảnh hoặc một phim bạn thích. Chat AI chọn 5 phim có sẵn trong kho
+          CineMatch.
+        </p>
+      </header>
 
-      <div className="nf-chat-layout">
-        <div className="nf-panel" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <div
-            style={{
-              background: "#202020",
-              borderLeft: "3px solid var(--nf-red)",
-              borderRadius: 4,
-              padding: "10px 14px",
-              fontSize: "0.8rem",
-              color: "#d4d4d4",
-              display: "flex",
-              gap: 10,
-              alignItems: "flex-start",
-            }}
-          >
-            <ShieldAlert size={16} color="#e50914" style={{ flexShrink: 0, marginTop: 2 }} />
-            <span>
-              <strong>Minh bạch AI &amp; Quyền riêng tư:</strong> Chat chỉ gửi câu hỏi và thông tin 5 phim trong kho tới mô hình ngôn ngữ (không gửi thông tin cá nhân). Mọi <code>movie_id</code> đều qua bước kiểm tra cứng với CSDL.
-            </span>
-          </div>
-
-          <div className="nf-chat-stream">
-            {chatHistory.length === 0 ? (
-              <div style={{ textAlign: "center", padding: "56px 16px", color: "var(--nf-text-secondary)" }}>
-                <Bot size={42} color="#e50914" style={{ marginBottom: 10 }} />
-                <div style={{ fontWeight: 700, fontSize: "1rem", color: "#fff", marginBottom: 6 }}>
-                  Xin chào{user?.name ? ` ${user.name}` : ""}! Tối nay bạn muốn xem phim gì?
-                </div>
-                <div style={{ fontSize: "0.86rem" }}>
-                  Nhập câu hỏi bên dưới hoặc chọn nhanh một câu mẫu ở cột bên phải.
-                </div>
-              </div>
-            ) : (
-              [...chatHistory].reverse().map((turn) => (
-                <div key={turn.id} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                  <div className="nf-bubble-user">{turn.query}</div>
-
-                  <div className="nf-bubble-ai">
-                    {turn.ok === false ? (
-                      <div style={{ color: "#ff6b72" }}>{turn.error}</div>
-                    ) : (
-                      <>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-                          <span className="nf-n-badge">C</span>
-                          <strong>CineMatch AI</strong>
-                          <span
-                            className="nf-badge"
-                            style={{ background: "rgba(70, 211, 105, 0.16)", color: "#46d369" }}
-                          >
-                            <CheckCircle2 size={11} /> 100% trong kho
-                          </span>
-                          <span style={{ marginLeft: "auto", fontSize: "0.75rem", color: "var(--nf-text-muted)" }}>
-                            {turn.latencyMs} ms
-                          </span>
-                        </div>
-
-                        <p style={{ margin: "0 0 10px" }}>{turn.reply}</p>
-
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
-                          {(turn.intent?.genres || []).map((g) => (
-                            <span key={g} className="nf-badge nf-badge-dark">
-                              Thể loại: {GENRE_VI_MAP[g] || g}
-                            </span>
-                          ))}
-                          {turn.intent?.mood && (
-                            <span className="nf-badge nf-badge-dark">Tâm trạng: {turn.intent.mood}</span>
-                          )}
-                          {turn.intent?.free_minutes && (
-                            <span className="nf-badge nf-badge-dark">
-                              <Clock size={11} /> ≤ {Math.round(turn.intent.free_minutes)} phút
-                            </span>
-                          )}
-                          {turn.intent?.reference_movie && (
-                            <span className="nf-badge nf-badge-dark">
-                              Tham chiếu: {turn.intent.reference_movie}
-                            </span>
-                          )}
-                        </div>
-
-                        {turn.fallbackUsed && (
-                          <div
-                            style={{
-                              fontSize: "0.76rem",
-                              color: "#e5a00d",
-                              marginBottom: 8,
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 5,
-                            }}
-                          >
-                            <Info size={13} />
-                            <span>
-                              Đang chạy dự phòng an toàn (không gọi LLM ngoài) — vẫn trả đủ {turn.movies.length} thẻ phim từ kho CineMatch.
-                            </span>
-                          </div>
-                        )}
-
-                        <div className="nf-chat-movies">
-                          {turn.movies.map((m) => (
-                            <Link
-                              key={m.movie_id}
-                              to={`/movie/${m.movie_id}`}
-                              className="nf-chat-movie-card"
-                            >
-                              <div style={{ position: "relative", aspectRatio: "16 / 9", overflow: "hidden" }}>
-                                <MovieThumb movie={m} />
-                                <div className="nf-thumb-scrim" />
-                                <span
-                                  className="nf-badge nf-badge-dark"
-                                  style={{ position: "absolute", top: 6, left: 6, zIndex: 2 }}
-                                >
-                                  #{m.movie_id}
-                                </span>
-                                {m.runtime && (
-                                  <span
-                                    className="nf-badge nf-badge-dark"
-                                    style={{ position: "absolute", top: 6, right: 6, zIndex: 2 }}
-                                  >
-                                    {Math.round(m.runtime)}p
-                                  </span>
-                                )}
-                              </div>
-                              <div style={{ padding: "10px 11px", display: "flex", flexDirection: "column", gap: 4 }}>
-                                <div style={{ fontWeight: 700, fontSize: "0.86rem", color: "#fff" }}>
-                                  {m.title}
-                                </div>
-                                <div style={{ fontSize: "0.75rem", color: "#b3b3b3", lineHeight: 1.4 }}>
-                                  {m.chat_description || m.overview}
-                                </div>
-                              </div>
-                            </Link>
-                          ))}
-                        </div>
-
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 8,
-                            marginTop: 14,
-                            paddingTop: 10,
-                            borderTop: "1px solid var(--nf-border)",
-                          }}
-                        >
-                          <span style={{ fontSize: "0.78rem", color: "var(--nf-text-muted)" }}>
-                            Gợi ý này có hợp ý bạn không?
-                          </span>
-                          <button
-                            type="button"
-                            className={`nf-btn nf-btn-sm ${turn.feedback === "helpful" ? "nf-btn-white" : "nf-btn-outline"}`}
-                            onClick={() => rateChatTurn(turn.id, "helpful")}
-                          >
-                            <ThumbsUp size={13} /> Hữu ích (+0.3)
-                          </button>
-                          <button
-                            type="button"
-                            className={`nf-btn nf-btn-sm ${turn.feedback === "not_helpful" ? "nf-btn-danger" : "nf-btn-outline"}`}
-                            onClick={() => rateChatTurn(turn.id, "not_helpful")}
-                          >
-                            <ThumbsDown size={13} /> Không hữu ích (−0.3)
-                          </button>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleSend();
-            }}
-            style={{ display: "flex", gap: 10 }}
-          >
-            <input
-              className="nf-input"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder='Ví dụ: "phim hài nhẹ nhàng, khoảng 90 phút, giống Intouchables"...'
-              disabled={sending}
+      {isEmpty ? (
+        <ul className="ct-prompts" aria-label="Câu hỏi mẫu">
+          {SAMPLE_PROMPTS.map((q) => (
+            <li key={q}>
+              <button type="button" className="ct-prompt" onClick={() => handleSend(q)}>
+                <span>{q}</span>
+                <ArrowRight size={16} aria-hidden="true" className="ct-prompt__arrow" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <ol className="ct-stream">
+          {turns.map((turn, i) => (
+            <ChatTurn
+              key={turn.id}
+              turn={turn}
+              innerRef={!sending && i === turns.length - 1 ? latestRef : null}
+              onRate={handleRate}
             />
-            <button
-              type="submit"
-              className="nf-btn nf-btn-red"
-              disabled={sending || !input.trim()}
-            >
-              <Send size={15} />
-              {sending ? "Đang tìm..." : "Gửi"}
-            </button>
-          </form>
-        </div>
+          ))}
+          {sending && (
+            <li className="ct-turn" ref={latestRef}>
+              <p className="ct-question">{pending}</p>
+            </li>
+          )}
+        </ol>
+      )}
 
-        <aside style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <div className="nf-panel">
-            <h2 style={{ margin: "0 0 12px", fontSize: "1rem" }}>Câu hỏi mẫu gợi ý</h2>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {SAMPLE_PROMPTS.map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  className="nf-btn nf-btn-outline nf-btn-sm"
-                  style={{
-                    justifyContent: "flex-start",
-                    textAlign: "left",
-                    lineHeight: 1.4,
-                    padding: "9px 12px",
-                    fontWeight: 500,
-                  }}
-                  onClick={() => handleSend(q)}
-                  disabled={sending}
-                >
-                  “{q}”
-                </button>
-              ))}
-            </div>
-          </div>
+      <p className="ct-status" role="status">
+        {sending ? "Đang tìm phim trong kho..." : ""}
+      </p>
 
-          <div className="nf-panel" style={{ fontSize: "0.83rem", color: "var(--nf-text-secondary)", lineHeight: 1.6 }}>
-            <h2 style={{ margin: "0 0 8px", fontSize: "0.98rem", color: "#fff" }}>
-              Quy trình RAG 5 bước
-            </h2>
-            <ol style={{ margin: 0, paddingLeft: 18 }}>
-              <li>Tách ý định (thể loại, tâm trạng, thời lượng, phim tham chiếu).</li>
-              <li>Tìm &amp; xếp hạng 5 phim trong kho bằng luật ngữ cảnh + LightGBM.</li>
-              <li>Gửi LLM chỉ 5 phim đó để viết lời mô tả.</li>
-              <li>Kiểm tra cứng <code>movie_id</code> với CSDL.</li>
-              <li>Lỗi API LLM → tự dự phòng trả 5 thẻ phim + tóm tắt kho.</li>
-            </ol>
-          </div>
-        </aside>
+      <div className="ct-composer">
+        <form
+          className="ct-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSend();
+          }}
+        >
+          <label htmlFor="ct-input" className="ct-sr">
+            Câu hỏi tìm phim
+          </label>
+          <input
+            id="ct-input"
+            className="ct-input"
+            autoComplete="off"
+            maxLength={500}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Bạn muốn xem phim thế nào?"
+          />
+          <button
+            type="submit"
+            className="ct-send"
+            aria-label="Gửi câu hỏi"
+            disabled={sending || !input.trim()}
+          >
+            <Send size={18} aria-hidden="true" />
+            <span className="ct-send__word">Gửi</span>
+          </button>
+        </form>
+        <p className="ct-privacy">
+          Câu hỏi có thể được gửi tới dịch vụ AI bên ngoài, không kèm tên, email hay hồ sơ. Đừng ghi
+          thông tin cá nhân vào câu hỏi.
+        </p>
       </div>
-    </div>
+    </section>
   );
 }

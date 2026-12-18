@@ -38,7 +38,7 @@ body {
   color: var(--nf-text);
   font-family: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
   min-height: 100vh;
-  overflow-x: hidden;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -229,6 +229,105 @@ select {
   place-items: center;
   font-weight: 800;
   font-size: 0.82rem;
+}
+
+.nf-avatar-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nf-navbar a:focus-visible,
+.nf-navbar button:focus-visible {
+  outline: 2px solid var(--nf-red);
+  outline-offset: 2px;
+}
+
+/* ---------- Menu điện thoại (dưới 860px) ---------- */
+.nf-menu-toggle {
+  display: none;
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+  margin-right: -9px;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.nf-mobile-menu {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .nf-nav-links,
+  .nf-nav-right {
+    display: none;
+  }
+
+  .nf-menu-toggle {
+    display: grid;
+  }
+
+  .nf-mobile-menu:not([hidden]) {
+    position: fixed;
+    inset: 68px 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 20px 4% 32px;
+    overflow-y: auto;
+    background: #141414;
+  }
+
+  .nf-mobile-menu nav {
+    display: grid;
+  }
+
+  .nf-mobile-link {
+    display: flex;
+    align-items: center;
+    min-height: 56px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    font-size: 20px;
+    font-weight: 500;
+    color: #b3b3b3;
+  }
+
+  .nf-mobile-link.active {
+    color: #ffffff;
+    font-weight: 700;
+  }
+
+  .nf-mobile-menu .nf-search-form input,
+  .nf-mobile-menu .nf-search-form input:focus {
+    width: 100%;
+    height: 48px;
+    font-size: 16px;
+    padding-left: 40px;
+  }
+
+  .nf-mobile-menu .nf-search-form {
+    flex-shrink: 0;
+  }
+
+  .nf-mobile-menu .nf-search-icon {
+    left: 14px;
+  }
+
+  .nf-mobile-menu .nf-avatar-btn {
+    min-height: 52px;
+    padding: 8px 14px 8px 10px;
+    font-size: 16px;
+  }
+
+  .nf-mobile-menu .nf-avatar-name {
+    max-width: none;
+  }
 }
 
 /* ======================== BUTTONS (NETFLIX) ======================== */
@@ -830,86 +929,6 @@ select {
   background: var(--nf-red);
   border-color: var(--nf-red);
   color: #ffffff;
-}
-
-/* ======================== CHAT AI ======================== */
-.nf-chat-layout {
-  display: grid;
-  grid-template-columns: 1fr 320px;
-  gap: 20px;
-  align-items: start;
-}
-
-@media (max-width: 960px) {
-  .nf-chat-layout {
-    grid-template-columns: 1fr;
-  }
-  .nf-nav-links {
-    gap: 12px;
-  }
-  .nf-search-form input {
-    width: 150px;
-  }
-}
-
-@media (max-width: 720px) {
-  .nf-search-form,
-  .nf-status-pill {
-    display: none;
-  }
-}
-
-.nf-chat-stream {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  min-height: 430px;
-  max-height: 620px;
-  overflow-y: auto;
-  padding-right: 6px;
-}
-
-.nf-bubble-user {
-  align-self: flex-end;
-  max-width: 78%;
-  background: var(--nf-red);
-  color: #ffffff;
-  padding: 12px 16px;
-  border-radius: 6px;
-  font-size: 0.92rem;
-  line-height: 1.5;
-}
-
-.nf-bubble-ai {
-  align-self: stretch;
-  background: #202020;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  padding: 16px 18px;
-  border-radius: 6px;
-  font-size: 0.91rem;
-  line-height: 1.55;
-}
-
-.nf-chat-movies {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
-  gap: 12px;
-  margin-top: 14px;
-}
-
-.nf-chat-movie-card {
-  background: #141414;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 5px;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  transition: border-color 0.16s ease, transform 0.16s ease;
-}
-
-.nf-chat-movie-card:hover {
-  border-color: rgba(255, 255, 255, 0.42);
-  transform: translateY(-2px);
 }
 
 /* ======================== TOAST & TRAILER ======================== */

@@ -215,7 +215,7 @@ export async function sendChatMessage(payload) {
       ok: true,
       source: "local_fallback",
       reply:
-        "Đang chạy chế độ dự phòng cục bộ (FastAPI chưa kết nối). Dưới đây là 5 phim phù hợp nhất 100% nằm trong kho CineMatch:",
+        `Chưa kết nối được máy chủ, nên mình chọn nhanh ${top5.length} phim từ nhóm phim nổi bật:`,
       intent: {
         genres: detectedGenres,
         excluded_genres: [],
