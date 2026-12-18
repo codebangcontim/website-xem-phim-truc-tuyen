@@ -86,7 +86,7 @@ export default function AdminUsersPage() {
         <div className="admin-kpi-card">
           <div className="admin-kpi-label">Đồng ý thu thập hành vi (Consent)</div>
           <div className="admin-kpi-val" style={{ color: "#46d369" }}>
-            100%
+            {Math.round((rows.filter((u) => u.consentTelemetry).length / Math.max(1, rows.length)) * 100)}%
           </div>
           <div style={{ fontSize: "0.76rem", color: "#b3b3b3", marginTop: 6 }}>
             Tuân thủ quyền xoá lịch sử trên /me/profile

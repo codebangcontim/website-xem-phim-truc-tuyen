@@ -1,321 +1,419 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import { History, LogOut, ShieldCheck, Trash2, TrendingUp } from "lucide-react";
+  ArrowDownRight,
+  ArrowUpRight,
+  BookOpen,
+  EyeOff,
+  ListPlus,
+  LogOut,
+  MessageSquareText,
+  PlayCircle,
+  Sparkles,
+  Star,
+} from "lucide-react";
 import { GENRE_VI_MAP } from "../data/featuredCatalog";
 import { useUserSession } from "../context/UserSessionContext";
+import MovieThumb from "../components/MovieThumb";
+import MovieRow from "../components/MovieRow";
+import { describeInteraction, displayTitle, relativeTimeVi } from "../lib/movieText";
+import "./ProfilePage.css";
+
+const KIND_ICON = {
+  star: Star,
+  list: ListPlus,
+  hide: EyeOff,
+  play: PlayCircle,
+  read: BookOpen,
+  pick: Sparkles,
+  chat: MessageSquareText,
+  other: Sparkles,
+};
+
+const HISTORY_STEP = 8;
+
+function strengthWord(ratio) {
+  if (ratio >= 0.75) return "Rất hợp";
+  if (ratio >= 0.45) return "Hợp";
+  return "Hơi hợp";
+}
 
 export default function ProfilePage() {
   const {
     user,
+    starRatings,
+    historyOn,
+    setHistoryConsent,
+    favorites,
+    dislikedIds,
     interactions,
-    chatHistory,
     profileAnalytics,
+    getMovieById,
     clearHistory,
     logout,
   } = useUserSession();
   const [confirmClear, setConfirmClear] = useState(false);
+  const [historyCount, setHistoryCount] = useState(HISTORY_STEP);
 
   const { genreChartData, topInfluentialMovies } = profileAnalytics;
 
-  return (
-    <div className="nf-main-wrap nf-page-offset">
-      <div className="nf-row-header" style={{ marginBottom: 22 }}>
-        <div>
-          <div className="nf-series-mark" style={{ marginBottom: 6 }}>
-            <span className="nf-n-badge">C</span>
-            <span>TRỤ CỘT 3 · HỒ SƠ HỌC TỪ TƯƠNG TÁC (TASK B9)</span>
-          </div>
-          <h1 style={{ margin: 0, fontSize: "1.75rem", fontWeight: 800 }}>
-            Hồ sơ sở thích của bạn
-          </h1>
-          <p className="nf-row-sub">
-            Mọi chỉ số thay đổi ngay sau khi bạn chấm sao, thêm Yêu thích, bấm “Không quan tâm” hoặc phản hồi Chat AI.
-          </p>
-        </div>
+  // IMAX là định dạng chiếu, không phải thể loại: không đưa vào gu phim
+  const realGenres = genreChartData.filter((g) => g.genre !== "IMAX");
+  const likedGenres = realGenres.filter((g) => g.score > 0).slice(0, 8);
+  const dislikedGenres = realGenres.filter((g) => g.score < 0);
+  const maxScore = Math.max(0.01, ...likedGenres.map((g) => g.score));
 
-        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-          <Link to="/onboarding" className="nf-btn nf-btn-outline nf-btn-sm">
-            Cập nhật gu phim
+  const favoriteMovies = useMemo(
+    () => favorites.map((id) => getMovieById(id)).filter(Boolean),
+    [favorites, getMovieById]
+  );
+
+  // Phim không có trong lịch sử thì ghi theo lựa chọn đang lưu
+  const choiceLabel = (id) => {
+    if (starRatings[id]) return `Bạn chấm ${starRatings[id]} sao`;
+    if (dislikedIds.includes(id)) return "Bạn đã ẩn phim này";
+    if (favorites.includes(id)) return "Trong Danh sách của tôi";
+    return "";
+  };
+
+  const shapingMovies = topInfluentialMovies.map((item) => {
+    const latest = interactions.find((ev) => ev.movieId === item.movieId);
+    const movie = getMovieById(item.movieId) || {
+      movie_id: item.movieId,
+      title: item.title,
+      genres: item.genres,
+    };
+    return {
+      ...item,
+      movie,
+      label: latest ? describeInteraction(latest).short : choiceLabel(item.movieId),
+    };
+  });
+
+  const displayName = user?.name || "Khách";
+  const ratedCount = Object.keys(starRatings).length;
+
+  return (
+    <div className="pf">
+      {/* ---------- Đầu trang ---------- */}
+      <header className="pf-head">
+        <div className="pf-id">
+          <span className="pf-avatar" aria-hidden="true">
+            {displayName.charAt(0).toUpperCase()}
+          </span>
+          <div>
+            <h1 className="pf-title">Hồ sơ sở thích của bạn</h1>
+            <p className="pf-who">
+              {displayName}
+              {user?.email ? <span className="pf-dot"> · {user.email}</span> : null}
+            </p>
+          </div>
+        </div>
+        <div className="pf-head__actions">
+          <Link to="/onboarding" className="pf-btn pf-btn--secondary">
+            Chọn lại phim yêu thích
           </Link>
-          {!confirmClear ? (
-            <button
-              type="button"
-              className="nf-btn nf-btn-danger nf-btn-sm"
-              onClick={() => setConfirmClear(true)}
-            >
-              <Trash2 size={14} /> Xoá lịch sử
+          {user && (
+            <button type="button" className="pf-btn pf-btn--ghost" onClick={logout}>
+              <LogOut size={16} aria-hidden="true" /> Đăng xuất
             </button>
+          )}
+        </div>
+      </header>
+
+      <dl className="pf-stats">
+        <div>
+          <dt>Phim đã chấm sao</dt>
+          <dd>{ratedCount}</dd>
+        </div>
+        <div>
+          <dt>Trong Danh sách của tôi</dt>
+          <dd>{favorites.length}</dd>
+        </div>
+        <div>
+          <dt>Phim đã ẩn</dt>
+          <dd>{dislikedIds.length}</dd>
+        </div>
+      </dl>
+
+      {/* ---------- Gu phim + phim định hình gu ---------- */}
+      <div className="pf-grid">
+        <section className="pf-card" aria-labelledby="pf-taste">
+          <h2 id="pf-taste" className="pf-h2">
+            Gu phim của bạn
+          </h2>
+          <p className="pf-sub">
+            Đổi ngay sau mỗi lần bạn chấm sao, thêm vào danh sách hay ẩn một phim.
+          </p>
+
+          {likedGenres.length === 0 ? (
+            <div className="pf-empty">
+              <p>Chưa đủ dữ liệu để vẽ gu phim của bạn.</p>
+              <Link to="/" className="pf-link">
+                Chấm sao vài phim ở trang chủ
+              </Link>
+            </div>
           ) : (
-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <ul className="pf-bars">
+              {likedGenres.map((g) => {
+                const ratio = g.score / maxScore;
+                return (
+                  <li key={g.genre}>
+                    <span className="pf-bars__name">{g.genreVi}</span>
+                    <span className="pf-bars__track" aria-hidden="true">
+                      <span className="pf-bars__fill" style={{ width: `${Math.max(6, ratio * 100)}%` }} />
+                    </span>
+                    <span className="pf-bars__word">{strengthWord(ratio)}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {dislikedGenres.length > 0 && (
+            <p className="pf-less">
+              Ít hợp với bạn:{" "}
+              {dislikedGenres.map((g) => GENRE_VI_MAP[g.genre] || g.genre).join(", ")}
+            </p>
+          )}
+        </section>
+
+        <section className="pf-card" aria-labelledby="pf-shaping">
+          <h2 id="pf-shaping" className="pf-h2">
+            Phim định hình gu của bạn
+          </h2>
+          <p className="pf-sub">Những phim ảnh hưởng nhiều nhất tới đề xuất bạn đang thấy.</p>
+
+          {shapingMovies.length === 0 ? (
+            <div className="pf-empty">
+              <p>Chưa có phim nào. Chấm sao hoặc thêm phim vào danh sách để bắt đầu.</p>
+            </div>
+          ) : (
+            <ol className="pf-shaping">
+              {shapingMovies.map((item) => {
+                const up = item.impact >= 0;
+                return (
+                  <li key={item.movieId}>
+                    <Link to={`/movie/${item.movieId}`} className="pf-shaping__item">
+                      <span className="pf-shaping__poster">
+                        <MovieThumb movie={item.movie} className="" />
+                      </span>
+                      <span className="pf-shaping__text">
+                        <span className="pf-shaping__title">{displayTitle(item.title)}</span>
+                        <span className="pf-shaping__label">{item.label}</span>
+                      </span>
+                      <span className={`pf-shaping__dir ${up ? "up" : "down"}`}>
+                        {up ? (
+                          <ArrowUpRight size={16} aria-hidden="true" />
+                        ) : (
+                          <ArrowDownRight size={16} aria-hidden="true" />
+                        )}
+                        {up ? "Đề xuất nhiều hơn" : "Đề xuất ít hơn"}
+                      </span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </section>
+      </div>
+
+      {/* ---------- Danh sách của tôi ---------- */}
+      <div className="pf-row">
+        {favoriteMovies.length > 0 ? (
+          <MovieRow
+            title="Danh sách của tôi"
+            movies={favoriteMovies}
+            showReason={false}
+            sourceContext="profile_my_list"
+          />
+        ) : (
+          <section className="pf-card pf-card--flat">
+            <h2 className="pf-h2">Danh sách của tôi</h2>
+            <p className="pf-sub">
+              Bấm dấu + trên một phim để lưu lại xem sau. Phim bạn lưu cũng giúp đề xuất sát gu hơn.
+            </p>
+          </section>
+        )}
+      </div>
+
+      {/* ---------- Hoạt động gần đây ---------- */}
+      <section className="pf-card" aria-labelledby="pf-activity">
+        <h2 id="pf-activity" className="pf-h2">
+          Hoạt động gần đây
+        </h2>
+        {!historyOn && interactions.length > 0 && (
+          <p className="pf-sub">Lưu lịch sử đang tắt. Dưới đây là hoạt động cũ, bạn có thể xoá ở cuối trang.</p>
+        )}
+        {interactions.length === 0 ? (
+          <p className="pf-sub">
+            {historyOn
+              ? "Chưa có hoạt động nào."
+              : "Lưu lịch sử đang tắt nên hoạt động của bạn không được ghi lại."}
+          </p>
+        ) : (
+          <>
+            <ul className="pf-activity">
+              {interactions.slice(0, historyCount).map((ev) => {
+                const d = describeInteraction(ev);
+                const Icon = KIND_ICON[d.kind] || Sparkles;
+                const body = ev.movieId ? (
+                  <Link to={`/movie/${ev.movieId}`} className="pf-activity__text">
+                    {d.text}
+                  </Link>
+                ) : (
+                  <span className="pf-activity__text">{d.text}</span>
+                );
+                return (
+                  <li key={ev.id} className={`pf-activity__item kind-${d.kind}`}>
+                    <span className="pf-activity__icon" aria-hidden="true">
+                      <Icon size={16} />
+                    </span>
+                    {body}
+                    <time className="pf-activity__time" dateTime={ev.timestamp}>
+                      {relativeTimeVi(ev.timestamp)}
+                    </time>
+                  </li>
+                );
+              })}
+            </ul>
+            {interactions.length > historyCount && (
               <button
                 type="button"
-                className="nf-btn nf-btn-red nf-btn-sm"
+                className="pf-btn pf-btn--ghost pf-more"
+                onClick={() => setHistoryCount((n) => n + HISTORY_STEP * 2)}
+              >
+                Xem thêm hoạt động
+              </button>
+            )}
+          </>
+        )}
+      </section>
+
+      {/* ---------- Quyền riêng tư ---------- */}
+      <section className="pf-card" aria-labelledby="pf-privacy">
+        <h2 id="pf-privacy" className="pf-h2">
+          Quyền riêng tư và dữ liệu
+        </h2>
+        <ul className="pf-privacy">
+          <li>
+            <span className="pf-privacy__name">Lọc theo độ tuổi</span>
+            <span className="pf-privacy__value">
+              {user?.allowAdult
+                ? "Bạn từ 18 tuổi trở lên, được xem mọi phim trong kho."
+                : "Phim dành cho người lớn đang được ẩn."}
+            </span>
+          </li>
+          <li>
+            <span className="pf-privacy__name" id="pf-history-label">
+              Lưu lịch sử để gợi ý
+            </span>
+            <span className="pf-privacy__value pf-consent">
+              <span>
+                {historyOn
+                  ? "Đang bật. Hoạt động và câu hỏi chat được lưu trên trình duyệt này để chọn phim cho bạn."
+                  : "Đang tắt. Chỉ giữ sao bạn chấm, Danh sách của tôi và phim bạn ẩn."}
+              </span>
+              {user ? (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={historyOn}
+                  aria-labelledby="pf-history-label"
+                  className="pf-switch"
+                  onClick={() => setHistoryConsent(!historyOn)}
+                />
+              ) : (
+                <Link to="/auth" className="pf-link">
+                  Đăng ký để bật
+                </Link>
+              )}
+            </span>
+          </li>
+          <li>
+            <span className="pf-privacy__name">Câu hỏi Chat AI</span>
+            <span className="pf-privacy__value">
+              Có thể được gửi tới dịch vụ AI bên ngoài, không kèm tên, email hay hồ sơ của bạn.
+            </span>
+          </li>
+        </ul>
+
+        <div className="pf-danger">
+          <div>
+            <p className="pf-danger__title">Xoá toàn bộ lịch sử</p>
+            <p className="pf-sub">
+              Xoá phim đã chấm, danh sách, phim đã ẩn và câu hỏi chat. Đề xuất sẽ quay về như lúc mới đăng ký.
+            </p>
+          </div>
+          {!confirmClear ? (
+            <button type="button" className="pf-btn pf-btn--danger" onClick={() => setConfirmClear(true)}>
+              Xoá lịch sử
+            </button>
+          ) : (
+            <div className="pf-danger__confirm" role="group" aria-label="Xác nhận xoá lịch sử">
+              <button
+                type="button"
+                className="pf-btn pf-btn--danger-solid"
                 onClick={() => {
                   clearHistory();
                   setConfirmClear(false);
                 }}
               >
-                Xác nhận xoá hết
+                Xoá hết lịch sử
               </button>
-              <button
-                type="button"
-                className="nf-btn nf-btn-outline nf-btn-sm"
-                onClick={() => setConfirmClear(false)}
-              >
-                Huỷ
+              <button type="button" className="pf-btn pf-btn--ghost" onClick={() => setConfirmClear(false)}>
+                Giữ lại
               </button>
             </div>
           )}
-          {user && (
-            <button type="button" className="nf-btn nf-btn-outline nf-btn-sm" onClick={logout}>
-              <LogOut size={14} /> Đăng xuất
-            </button>
-          )}
         </div>
-      </div>
+      </section>
 
-      <div
-        className="nf-panel"
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-          gap: 18,
-          marginBottom: 22,
-        }}
-      >
-        <div>
-          <div style={{ fontSize: "0.78rem", color: "var(--nf-text-muted)" }}>Tài khoản</div>
-          <div style={{ fontWeight: 800, fontSize: "1.1rem", marginTop: 4 }}>
-            {user ? user.name : "Khách trải nghiệm"}
-          </div>
-          <div style={{ fontSize: "0.82rem", color: "var(--nf-text-secondary)" }}>
-            {user?.email || "Chưa đăng nhập"}
-          </div>
-        </div>
-
-        <div>
-          <div style={{ fontSize: "0.78rem", color: "var(--nf-text-muted)" }}>Lọc an toàn độ tuổi</div>
-          <div
-            style={{
-              fontWeight: 700,
-              marginTop: 4,
-              color: "#46d369",
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-            }}
-          >
-            <ShieldCheck size={16} />
-            {user?.allowAdult ? "≥ 18 tuổi (Đủ tuổi)" : "Chế độ an toàn (< 18 / mặc định)"}
-          </div>
-          <div style={{ fontSize: "0.8rem", color: "var(--nf-text-secondary)" }}>
-            Áp dụng luật cứng theo cờ adult TMDB
-          </div>
-        </div>
-
-        <div>
-          <div style={{ fontSize: "0.78rem", color: "var(--nf-text-muted)" }}>Tín hiệu đã học</div>
-          <div style={{ fontWeight: 800, fontSize: "1.35rem", marginTop: 2, color: "#e50914" }}>
-            {interactions.length} tương tác
-          </div>
-          <div style={{ fontSize: "0.8rem", color: "var(--nf-text-secondary)" }}>
-            Gồm {chatHistory.length} phiên Chat AI
-          </div>
-        </div>
-      </div>
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "minmax(0, 1.35fr) minmax(0, 1fr)",
-          gap: 20,
-          marginBottom: 24,
-        }}
-      >
-        <div className="nf-panel">
-          <h2 style={{ margin: "0 0 6px", fontSize: "1.12rem", display: "flex", alignItems: "center", gap: 8 }}>
-            <TrendingUp size={18} color="#46d369" />
-            Mức ưa thích từng thể loại (Cập nhật tức thời)
-          </h2>
-          <p style={{ margin: "0 0 18px", fontSize: "0.83rem", color: "var(--nf-text-secondary)" }}>
-            Tính từ trọng số tín hiệu (Bảng 5.1) nhân với độ gần đây của từng tương tác.
-          </p>
-
-          {genreChartData.length === 0 ? (
-            <div style={{ padding: "48px 16px", textAlign: "center", color: "var(--nf-text-secondary)" }}>
-              Chưa có dữ liệu thể loại. Hãy đánh giá vài phim để thấy biểu đồ cập nhật ngay.
-            </div>
-          ) : (
-            <div style={{ width: "100%", height: 310 }}>
-              <ResponsiveContainer>
-                <BarChart
-                  data={genreChartData}
-                  layout="vertical"
-                  margin={{ top: 4, right: 24, left: 24, bottom: 4 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
-                  <XAxis type="number" stroke="#b3b3b3" fontSize={12} />
-                  <YAxis
-                    type="category"
-                    dataKey="genreVi"
-                    width={132}
-                    stroke="#e5e5e5"
-                    fontSize={12}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      background: "#141414",
-                      border: "1px solid rgba(255,255,255,0.22)",
-                      borderRadius: 6,
-                      color: "#ffffff",
-                    }}
-                    formatter={(val) => [val, "Điểm ưa thích"]}
-                  />
-                  <Bar dataKey="score" radius={[0, 4, 4, 0]}>
-                    {genreChartData.map((entry) => (
-                      <Cell
-                        key={entry.genre}
-                        fill={entry.score >= 0 ? "#46d369" : "#e50914"}
-                      />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </div>
-
-        <div className="nf-panel">
-          <h2 style={{ margin: "0 0 6px", fontSize: "1.12rem" }}>
-            5 phim ảnh hưởng nhiều nhất tới hồ sơ
-          </h2>
-          <p style={{ margin: "0 0 16px", fontSize: "0.83rem", color: "var(--nf-text-secondary)" }}>
-            Xếp theo độ lớn ảnh hưởng (trọng số tín hiệu × độ gần đây).
-          </p>
-
-          {topInfluentialMovies.length === 0 ? (
-            <div style={{ padding: "40px 12px", textAlign: "center", color: "var(--nf-text-secondary)", fontSize: "0.88rem" }}>
-              Chưa có phim nào được chấm điểm hoặc tương tác.
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {topInfluentialMovies.map((item, idx) => (
-                <Link
-                  key={item.movieId}
-                  to={`/movie/${item.movieId}`}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 12,
-                    padding: "11px 14px",
-                    borderRadius: 5,
-                    background: "#202020",
-                    border: "1px solid rgba(255,255,255,0.08)",
-                  }}
-                >
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: "0.9rem" }}>
-                      #{idx + 1} · {item.title}
-                    </div>
-                    <div style={{ fontSize: "0.76rem", color: "var(--nf-text-secondary)", marginTop: 2 }}>
-                      {item.genres
-                        .slice(0, 3)
-                        .map((g) => GENRE_VI_MAP[g] || g)
-                        .join(" • ")}{" "}
-                      — {item.latestOutcome}
-                    </div>
-                  </div>
-                  <span
-                    className="nf-badge"
-                    style={{
-                      background:
-                        item.impact >= 0
-                          ? "rgba(70, 211, 105, 0.16)"
-                          : "rgba(229, 9, 20, 0.2)",
-                      color: item.impact >= 0 ? "#46d369" : "#ff6b72",
-                      flexShrink: 0,
-                    }}
-                  >
-                    {item.impact >= 0 ? `+${item.impact}` : item.impact}
-                  </span>
-                </Link>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="nf-panel">
-        <h2 style={{ margin: "0 0 12px", fontSize: "1.1rem", display: "flex", alignItems: "center", gap: 8 }}>
-          <History size={18} color="#e50914" />
-          Lịch sử xem, đánh giá và phản hồi Chat
-        </h2>
-
-        {interactions.length === 0 ? (
-          <p style={{ color: "var(--nf-text-secondary)", margin: 0, fontSize: "0.88rem" }}>
-            Chưa có tương tác nào được ghi lại.
-          </p>
-        ) : (
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
-              <thead>
-                <tr style={{ borderBottom: "1px solid var(--nf-border-strong)", textAlign: "left", color: "var(--nf-text-muted)" }}>
-                  <th style={{ padding: "9px 8px" }}>Thời điểm</th>
-                  <th style={{ padding: "9px 8px" }}>Ngữ cảnh</th>
-                  <th style={{ padding: "9px 8px" }}>Nội dung / Phim</th>
-                  <th style={{ padding: "9px 8px" }}>Kết quả</th>
-                  <th style={{ padding: "9px 8px", textAlign: "right" }}>Trọng số</th>
+      {/* ---------- Chi tiết kỹ thuật (cho demo / báo cáo Trụ cột 3) ---------- */}
+      <details className="pf-tech">
+        <summary>Chi tiết kỹ thuật: tín hiệu và trọng số</summary>
+        <p className="pf-sub">
+          Mỗi tương tác là một tín hiệu có trọng số (Kế hoạch v3.1, mục 5.1), nhân với độ gần đây để cập nhật hồ
+          sơ ngay lập tức.
+        </p>
+        <div className="pf-tech__scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Thời điểm</th>
+                <th scope="col">Ngữ cảnh</th>
+                <th scope="col">Hành động</th>
+                <th scope="col">Kết quả</th>
+                <th scope="col" className="num">
+                  Trọng số
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {interactions.slice(0, 25).map((ev) => (
+                <tr key={ev.id}>
+                  <td>{new Date(ev.timestamp).toLocaleString("vi-VN")}</td>
+                  <td>
+                    <code>{ev.context}</code>
+                  </td>
+                  <td>{ev.movieTitle}</td>
+                  <td>{ev.outcome}</td>
+                  <td className={`num ${ev.signalWeight >= 0 ? "pos" : "neg"}`}>
+                    {ev.signalWeight >= 0 ? `+${ev.signalWeight}` : ev.signalWeight}
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {interactions.slice(0, 25).map((ev) => (
-                  <tr key={ev.id} style={{ borderBottom: "1px solid var(--nf-border)" }}>
-                    <td style={{ padding: "9px 8px", color: "var(--nf-text-muted)", whiteSpace: "nowrap" }}>
-                      {new Date(ev.timestamp).toLocaleTimeString("vi-VN")}
-                    </td>
-                    <td style={{ padding: "9px 8px" }}>
-                      <span className="nf-badge nf-badge-dark">{ev.context}</span>
-                    </td>
-                    <td style={{ padding: "9px 8px", fontWeight: 600 }}>
-                      {ev.movieId ? (
-                        <Link to={`/movie/${ev.movieId}`} style={{ color: "#ffffff" }}>
-                          {ev.movieTitle}
-                        </Link>
-                      ) : (
-                        ev.movieTitle
-                      )}
-                    </td>
-                    <td style={{ padding: "9px 8px", color: "var(--nf-text-secondary)" }}>
-                      {ev.outcome}
-                    </td>
-                    <td
-                      style={{
-                        padding: "9px 8px",
-                        textAlign: "right",
-                        fontWeight: 700,
-                        color: ev.signalWeight >= 0 ? "#46d369" : "#e50914",
-                      }}
-                    >
-                      {ev.signalWeight >= 0 ? `+${ev.signalWeight}` : ev.signalWeight}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {genreChartData.length > 0 && (
+          <p className="pf-sub">
+            Điểm thể loại:{" "}
+            {genreChartData.map((g) => `${g.genreVi} ${g.score}`).join(" · ")}
+          </p>
         )}
-      </div>
+      </details>
     </div>
   );
 }

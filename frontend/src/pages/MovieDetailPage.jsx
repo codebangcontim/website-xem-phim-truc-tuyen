@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   Check,
-  CheckCircle2,
   ExternalLink,
   PlayCircle,
   Plus,
@@ -14,14 +13,22 @@ import { getSimilarMoviesLocal } from "../api/cinematchApi";
 import { GENRE_VI_MAP } from "../data/featuredCatalog";
 import { useUserSession } from "../context/UserSessionContext";
 import MovieCard from "../components/MovieCard";
-import MovieThumb from "../components/MovieThumb";
+import { displayTitle } from "../lib/movieText";
+import "./MovieDetailPage.css";
+
+const DWELL_SECONDS = 30; // Kế hoạch v3.1, bảng 5.1: ở trang > 30 giây = quan tâm yếu (+0.2)
+
+/** Chỉ hiện đạo diễn / diễn viên khi kho có dữ liệu thật. */
+const known = (v) => (v && !String(v).startsWith("Đang cập nhật") ? v : null);
 
 export default function MovieDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const {
     getMovieById,
-    ratings,
+    starRatings,
+    historyOn,
+    interactions,
     favorites,
     dislikedIds,
     rateMovie,
@@ -40,15 +47,15 @@ export default function MovieDetailPage() {
   useEffect(() => {
     setDwellSeconds(0);
     dwellLoggedRef.current = false;
-    if (!movieId) return undefined;
+    if (!movieId || !historyOn) return undefined; // chưa đồng ý thì không đo thời gian
     const timer = setInterval(() => {
       setDwellSeconds((prev) => prev + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [movieId]);
+  }, [movieId, historyOn]);
 
   useEffect(() => {
-    if (movie && dwellSeconds >= 30 && !dwellLoggedRef.current) {
+    if (movie && dwellSeconds >= DWELL_SECONDS && !dwellLoggedRef.current) {
       dwellLoggedRef.current = true;
       recordDetailDwell(movie, dwellSeconds);
     }
@@ -61,7 +68,7 @@ export default function MovieDetailPage() {
       .filter((m) => !excluded.has(m.movie_id))
       .map((m) => ({
         ...m,
-        reason: `Tương đồng thể loại & nội dung với «${movie.title}»`,
+        reason: `Cùng thể loại với «${displayTitle(movie.title)}»`,
       }));
   }, [movie, dislikedIds]);
 
@@ -69,7 +76,7 @@ export default function MovieDetailPage() {
     return (
       <div className="nf-main-wrap nf-page-offset">
         <div className="nf-panel" style={{ textAlign: "center", padding: 48 }}>
-          <h1 style={{ margin: "0 0 10px" }}>Không tìm thấy phim #{id}</h1>
+          <h1 style={{ margin: "0 0 10px" }}>Không tìm thấy phim này</h1>
           <p style={{ color: "var(--nf-text-secondary)", marginBottom: 20 }}>
             Hãy quay lại Trang chủ hoặc mô tả tên phim trong Chat AI.
           </p>
@@ -81,253 +88,179 @@ export default function MovieDetailPage() {
     );
   }
 
-  const currentRating = ratings[movie.movie_id] || 0;
+  const currentRating = starRatings[movie.movie_id] || 0;
   const isFav = favorites.includes(movie.movie_id);
+
+  const title = displayTitle(movie.title);
+  const director = known(movie.director);
+  const cast = (movie.cast || []).filter(known).join(", ");
+  const meta = [
+    movie.year,
+    movie.runtime ? `${Math.round(movie.runtime)} phút` : null,
+    (movie.genres || [])
+      .filter((g) => g !== "IMAX")
+      .map((g) => GENRE_VI_MAP[g] || g)
+      .join(", "),
+  ].filter(Boolean);
 
   const handleDismiss = () => {
     dismissMovie(movie, "movie_detail");
     navigate("/");
   };
 
+  const trailerLogged = interactions.some(
+    (ev) => ev.action === "xem_het_trailer" && ev.movieId === movie.movie_id
+  );
+  const markTrailerButton = historyOn && (
+    <button
+      type="button"
+      className="nf-btn nf-btn-outline"
+      disabled={trailerLogged}
+      onClick={() => recordTrailerComplete(movie)}
+    >
+      {trailerLogged ? <Check size={17} aria-hidden="true" /> : <PlayCircle size={17} aria-hidden="true" />}
+      {trailerLogged ? "Đã ghi bạn xem hết trailer" : "Tôi đã xem hết trailer"}
+    </button>
+  );
+
   return (
-    <div className="nf-main-wrap nf-page-offset">
-      <div style={{ marginBottom: 18 }}>
-        <Link to="/" className="nf-btn nf-btn-outline nf-btn-sm">
-          <ArrowLeft size={14} /> Quay lại Trang chủ
-        </Link>
-      </div>
+    <div className="md">
+      <Link to="/" className="md-back">
+        <ArrowLeft size={16} aria-hidden="true" /> Về trang chủ
+      </Link>
 
-      <div
-        className="nf-panel"
-        style={{
-          display: "grid",
-          gridTemplateColumns: "minmax(0, 1.45fr) minmax(0, 0.95fr)",
-          gap: 28,
-          padding: 28,
-          marginBottom: 40,
-        }}
-      >
-        {/* Trái: Trailer YouTube & Thông tin điện ảnh */}
+      <div className="md-grid">
         <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10, fontSize: "0.86rem" }}>
-            <span className="nf-match-score">97% Hợp gu</span>
-            {movie.year && <span>{movie.year}</span>}
-            {movie.runtime && <span>{Math.round(movie.runtime)} phút</span>}
-            <span className="nf-hd-tag">HD</span>
-            <span style={{ color: "var(--nf-text-secondary)" }}>
-              {(movie.genres || []).map((g) => GENRE_VI_MAP[g] || g).join(" • ")}
-            </span>
-          </div>
+          <h1 className="md-title">{title}</h1>
+          <p className="md-meta">{meta.join(" · ")}</p>
+          <p className="md-overview">{movie.overview}</p>
 
-          <h1 style={{ margin: "0 0 12px", fontSize: "2rem", fontWeight: 800, lineHeight: 1.15 }}>
-            {movie.title}
-          </h1>
+          {(director || cast) && (
+            <dl className="md-credits">
+              {director && (
+                <>
+                  <dt>Đạo diễn</dt>
+                  <dd>{director}</dd>
+                </>
+              )}
+              {cast && (
+                <>
+                  <dt>Diễn viên</dt>
+                  <dd>{cast}</dd>
+                </>
+              )}
+            </dl>
+          )}
 
-          <p style={{ color: "#d4d4d4", lineHeight: 1.65, margin: "0 0 18px", fontSize: "0.95rem" }}>
-            {movie.overview}
-          </p>
-
-          <div
-            style={{
-              display: "flex",
-              gap: 24,
-              flexWrap: "wrap",
-              marginBottom: 20,
-              fontSize: "0.86rem",
-              color: "var(--nf-text-secondary)",
-            }}
-          >
-            <div>
-              <span style={{ color: "var(--nf-text-muted)" }}>Đạo diễn: </span>
-              <strong style={{ color: "#fff" }}>{movie.director || "Đang cập nhật"}</strong>
-            </div>
-            <div>
-              <span style={{ color: "var(--nf-text-muted)" }}>Diễn viên: </span>
-              <strong style={{ color: "#fff" }}>
-                {movie.cast?.length ? movie.cast.join(", ") : "Đang cập nhật từ TMDB"}
-              </strong>
-            </div>
-          </div>
-
-          {movie.trailerId ? (
-            <div>
+          <div className="md-media">
+            {movie.trailerId ? (
               <iframe
                 className="nf-trailer-frame"
                 src={`https://www.youtube.com/embed/${movie.trailerId}`}
-                title={`Trailer ${movie.title}`}
+                title={`Trailer ${title}`}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                 allowFullScreen
               />
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  marginTop: 12,
-                  flexWrap: "wrap",
-                  gap: 10,
-                }}
-              >
-                <span style={{ fontSize: "0.8rem", color: "var(--nf-text-muted)" }}>
-                  Trailer nhúng chính thức từ YouTube · Không tự động phát.
-                </span>
-                <button
-                  type="button"
-                  className="nf-btn nf-btn-outline nf-btn-sm"
-                  onClick={() => recordTrailerComplete(movie)}
+            ) : (
+              <div className="md-notrailer">
+                <p>Kho chưa có trailer của phim này.</p>
+                <a
+                  href={`https://www.youtube.com/results?search_query=${encodeURIComponent(`${movie.title} official trailer`)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="nf-btn nf-btn-white"
                 >
-                  <PlayCircle size={15} /> Đánh dấu đã xem hết trailer (+0.6)
+                  <ExternalLink size={16} aria-hidden="true" /> Tìm trailer trên YouTube
+                </a>
+              </div>
+            )}
+            {markTrailerButton && <div className="md-media__row">{markTrailerButton}</div>}
+          </div>
+        </div>
+
+        <aside className="md-side" aria-labelledby="md-rate">
+          <div>
+            <h2 id="md-rate" className="md-h2">
+              Đánh giá phim này
+            </h2>
+            <p className="md-sub">Top 10 ở trang chủ đổi theo ngay sau khi bạn chấm.</p>
+          </div>
+
+          <div className="md-stars">
+            {[1, 2, 3, 4, 5].map((star) => {
+              const active = star <= (hoverStar || currentRating);
+              return (
+                <button
+                  key={star}
+                  type="button"
+                  className={`nf-star-btn ${active ? "active" : ""}`}
+                  onMouseEnter={() => setHoverStar(star)}
+                  onMouseLeave={() => setHoverStar(0)}
+                  onClick={() => rateMovie(movie, star, "movie_detail")}
+                  aria-label={`Chấm ${star} sao`}
+                  aria-pressed={star === currentRating}
+                >
+                  <Star size={28} fill={active ? "currentColor" : "none"} />
                 </button>
-              </div>
-            </div>
-          ) : (
-            <div style={{ position: "relative", borderRadius: 6, overflow: "hidden", aspectRatio: "16 / 9" }}>
-              <MovieThumb movie={movie} preferHighRes />
-              <div
-                style={{
-                  position: "absolute",
-                  inset: 0,
-                  background: "rgba(0,0,0,0.68)",
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 12,
-                  padding: 20,
-                  textAlign: "center",
-                }}
-              >
-                <div style={{ fontWeight: 700 }}>Chưa có link trailer nhúng trực tiếp cho phim này</div>
-                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                  <a
-                    href={`https://www.youtube.com/results?search_query=${encodeURIComponent(`${movie.title} official trailer`)}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="nf-btn nf-btn-white nf-btn-sm"
-                  >
-                    <ExternalLink size={14} /> Tìm trailer trên YouTube
-                  </a>
-                  <button
-                    type="button"
-                    className="nf-btn nf-btn-outline nf-btn-sm"
-                    onClick={() => recordTrailerComplete(movie)}
-                  >
-                    Ghi nhận đã xem (+0.6)
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Phải: Phản hồi người dùng (Trụ cột 3) */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <div className="nf-panel" style={{ background: "#202020" }}>
-            <h2 style={{ margin: "0 0 6px", fontSize: "1.08rem" }}>Đánh giá phim này</h2>
-            <p style={{ margin: "0 0 14px", fontSize: "0.84rem", color: "var(--nf-text-secondary)" }}>
-              Mỗi đánh giá cập nhật hồ sơ sở thích ngay lập tức và làm đổi thứ tự Top 10 khi bạn về Trang chủ.
-            </p>
-
-            <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 16 }}>
-              {[1, 2, 3, 4, 5].map((star) => {
-                const active = star <= (hoverStar || currentRating);
-                return (
-                  <button
-                    key={star}
-                    type="button"
-                    className={`nf-star-btn ${active ? "active" : ""}`}
-                    onMouseEnter={() => setHoverStar(star)}
-                    onMouseLeave={() => setHoverStar(0)}
-                    onClick={() => rateMovie(movie, star, "movie_detail")}
-                    aria-label={`Đánh giá ${star} sao`}
-                  >
-                    <Star size={30} fill={active ? "currentColor" : "none"} />
-                  </button>
-                );
-              })}
-              <span style={{ marginLeft: 8, fontWeight: 700, color: "#fff" }}>
-                {currentRating ? `${currentRating}/5 sao` : "Chưa chấm"}
-              </span>
-            </div>
-
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <button
-                type="button"
-                className={`nf-btn ${isFav ? "nf-btn-white" : "nf-btn-outline"}`}
-                onClick={() => toggleFavorite(movie, "movie_detail")}
-              >
-                {isFav ? <Check size={16} /> : <Plus size={16} />}
-                {isFav ? "Đã có trong Danh sách của tôi" : "Thêm vào Danh sách Yêu thích (+0.6)"}
-              </button>
-
-              <button type="button" className="nf-btn nf-btn-danger" onClick={handleDismiss}>
-                <ThumbsDown size={16} />
-                Không quan tâm (−1.0 · Ẩn khỏi đề xuất)
-              </button>
-            </div>
+              );
+            })}
+            <span className="md-stars__value">
+              {currentRating ? `Bạn chấm ${currentRating} sao` : "Chưa chấm"}
+            </span>
           </div>
 
-          <div
-            className="nf-panel"
-            style={{
-              background: "rgba(70, 211, 105, 0.07)",
-              borderColor: "rgba(70, 211, 105, 0.25)",
-              fontSize: "0.84rem",
-              lineHeight: 1.55,
-            }}
-          >
-            <div
-              style={{
-                fontWeight: 700,
-                color: "#46d369",
-                marginBottom: 4,
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-              }}
+          <div className="md-actions">
+            <button
+              type="button"
+              className={`nf-btn ${isFav ? "nf-btn-white" : "nf-btn-outline"}`}
+              aria-pressed={isFav}
+              onClick={() => toggleFavorite(movie, "movie_detail")}
             >
-              <CheckCircle2 size={15} /> Ghi nhận tương tác (Trụ cột 3)
-            </div>
-            <div style={{ color: "#e5e5e5" }}>
-              Thời gian ở trang: <strong>{dwellSeconds} giây</strong>
-              {dwellSeconds >= 30 ? (
-                <span style={{ color: "#46d369" }}> — Đã ghi tín hiệu quan tâm (+0.2).</span>
-              ) : (
-                <span style={{ color: "var(--nf-text-secondary)" }}>
-                  {" "}
-                  (Đủ 30 giây tự ghi +0.2; dưới 10 giây = trung tính 0).
-                </span>
-              )}
-            </div>
-            <div style={{ marginTop: 10 }}>
-              <Link to="/me/profile" style={{ color: "#ffffff", textDecoration: "underline", fontWeight: 600 }}>
-                Xem hồ sơ sở thích cập nhật ngay →
-              </Link>
-            </div>
+              {isFav ? <Check size={16} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}
+              {isFav ? "Đã có trong Danh sách của tôi" : "Thêm vào Danh sách của tôi"}
+            </button>
+            <button type="button" className="nf-btn nf-btn-outline" onClick={handleDismiss}>
+              <ThumbsDown size={16} aria-hidden="true" />
+              Không quan tâm, ẩn phim này
+            </button>
           </div>
-        </div>
+
+          <p className="md-note">
+            {historyOn
+              ? "CineMatch ghi lại phim bạn xem kỹ để đề xuất sát gu hơn. "
+              : "Lưu lịch sử đang tắt, lượt xem trang này không được ghi lại. "}
+            <Link to="/me/profile">Xem Hồ sơ sở thích</Link>
+          </p>
+
+          {/* Bằng chứng Trụ cột 3 cho demo, thu gọn mặc định */}
+          {historyOn && (
+            <details className="md-tech">
+              <summary>Chi tiết kỹ thuật</summary>
+              <p>
+                Thời gian ở trang: {dwellSeconds} giây.{" "}
+                {dwellSeconds >= DWELL_SECONDS
+                  ? "Đã ghi tín hiệu quan tâm yếu (+0.2)."
+                  : `Đủ ${DWELL_SECONDS} giây sẽ ghi tín hiệu +0.2.`}{" "}
+                Trọng số khác: 4–5 sao +1.0, xem hết trailer hoặc thêm vào danh sách +0.6, 1–2 sao −0.5,
+                không quan tâm −1.0.
+              </p>
+            </details>
+          )}
+        </aside>
       </div>
 
-      {/* Phim tương tự */}
-      <section>
-        <div className="nf-row-header">
-          <div>
-            <h2 className="nf-row-title">Nội dung tương tự «{movie.title}»</h2>
-            <p className="nf-row-sub">Lọc theo độ tương đồng nội dung (TF-IDF + Cosine – Tầng 1a).</p>
+      {similarMovies.length > 0 && (
+        <section aria-labelledby="md-similar">
+          <h2 id="md-similar" className="nf-row-title" style={{ marginBottom: 14 }}>
+            Phim tương tự
+          </h2>
+          <div className="nf-grid">
+            {similarMovies.map((m) => (
+              <MovieCard key={m.movie_id} movie={m} showReason sourceContext="similar_movies" inGrid />
+            ))}
           </div>
-        </div>
-        <div className="nf-grid">
-          {similarMovies.map((m) => (
-            <MovieCard
-              key={m.movie_id}
-              movie={m}
-              showReason
-              sourceContext="similar_movies"
-              inGrid
-            />
-          ))}
-        </div>
-      </section>
+        </section>
+      )}
     </div>
   );
 }
