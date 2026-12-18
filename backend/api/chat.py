@@ -11,6 +11,7 @@ Endpoint:
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter
@@ -27,7 +28,10 @@ from ml.chat import (
 )
 from ml.context_rules import load_rules_config
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["Pillar 1 - Chat AI (RAG)"])
+# Alias A9: POST /chat/search dùng chung engine với POST /api/chat
+search_router = APIRouter(prefix="/chat", tags=["Pillar 1 - Chat AI (RAG) - A9"])
 _rate_limiter = ChatRateLimiter()
 
 
@@ -42,6 +46,9 @@ class ChatRequest(BaseModel):
     preferred_genres: list[str] = Field(default_factory=list)
     allow_adult: bool = Field(default=False)
     birth_year: int | None = Field(default=None)
+    session_key: str | None = Field(
+        default=None, max_length=64, description="Mã phiên khách để ghi nhận tương tác chat."
+    )
     top_n: int = Field(default=5, ge=1, le=10)
     use_llm: bool = Field(default=True, description="Thử gọi LLM nếu có key trong .env; lỗi sẽ tự dự phòng.")
 
@@ -114,8 +121,8 @@ def get_chat_config() -> dict[str, Any]:
     }
 
 
-@router.post("")
-def ask_chat_ai(payload: ChatRequest) -> dict[str, Any]:
+def _run_chat(payload: ChatRequest) -> dict[str, Any]:
+    """Chạy một lượt tìm phim bằng chat (dùng chung cho `/api/chat` và `/chat/search`)."""
     if inference_service.ctx is None:
         inference_service.startup_load()
 
@@ -138,8 +145,63 @@ def ask_chat_ai(payload: ChatRequest) -> dict[str, Any]:
         user=user_ctx,
         top_n=payload.top_n,
         use_llm=payload.use_llm,
-        user_rate_key=str(payload.user_id or "guest"),
+        user_rate_key=str(payload.user_id or payload.session_key or "guest"),
     )
     if isinstance(res.get("movies"), list):
         attach_posters_to_dicts(res["movies"])
+    return res
+
+
+def _record_chat_query(payload: ChatRequest, result: dict[str, Any]) -> None:
+    """Ghi nhận một lượt truy vấn chat vào bảng `interactions` (lỗi chỉ ghi log)."""
+    if payload.user_id is None and not (payload.session_key or "").strip():
+        return
+    movies = result.get("movies") or []
+    if not movies:
+        return
+    try:
+        from backend.db.database import get_session_factory
+        from backend.db.events import record_interaction
+
+        movie_id = int(movies[0].get("movie_id"))
+        returned_ids = [int(m.get("movie_id")) for m in movies if m.get("movie_id") is not None]
+        db = get_session_factory()()
+        try:
+            record_interaction(
+                db,
+                movie_id=movie_id,
+                action="chat_query",
+                user_id=payload.user_id,
+                session_key=payload.session_key if payload.user_id is None else None,
+                context={
+                    "query": payload.message[:200],
+                    "returned_movie_ids": returned_ids,
+                    "surface": "chat",
+                },
+                result="answered",
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001 - ghi nhận là bước phụ
+        logger.exception(
+            "Không ghi được tương tác chat cho user_id=%s session_key=%s",
+            payload.user_id,
+            payload.session_key,
+        )
+
+
+@router.post("")
+def ask_chat_ai(payload: ChatRequest) -> dict[str, Any]:
+    return _run_chat(payload)
+
+
+@search_router.post("/search")
+def search_chat_ai(payload: ChatRequest) -> dict[str, Any]:
+    """Alias A9 cho B: tìm phim bằng ngôn ngữ tự nhiên, dùng chung engine với `/api/chat`."""
+    res = _run_chat(payload)
+    _record_chat_query(payload, res)
     return res

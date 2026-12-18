@@ -12,3 +12,6 @@ httpx>=0.27.0
 # (kéo theo jinja2, wtforms, python-multipart; itsdangerous cần cho SessionMiddleware của Starlette)
 sqladmin>=0.34.0
 itsdangerous>=2.1
+# Xác thực người dùng (Đợt 2): băm mật khẩu trực tiếp bằng bcrypt + JWT bằng PyJWT
+bcrypt>=4.1
+PyJWT>=2.8

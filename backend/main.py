@@ -12,10 +12,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.api.chat import router as chat_router
+from backend.api.chat import router as chat_router, search_router as chat_search_router
 from backend.api.events import router as events_router
+from backend.auth.router import router as auth_router
 from backend.admin import setup_admin
-from backend.api.profile import router as profile_router
+from backend.api.profile import me_router as me_profile_router, router as profile_router
 from backend.api.recommend import router as recommend_router
 from backend.api.system_models import router as system_models_router
 from backend.db.database import Base, get_engine
@@ -55,11 +56,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth_router)
 app.include_router(recommend_router)
 app.include_router(system_models_router)
 app.include_router(chat_router)
+app.include_router(chat_search_router)
 app.include_router(events_router)
 app.include_router(profile_router)
+app.include_router(me_profile_router)
 
 # Khu quản trị SQLAdmin (Task A8): CRUD phim & người dùng tại /admin
 setup_admin(app)

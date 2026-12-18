@@ -1,0 +1,44 @@
+{
+  "generated_at": "2026-12-18T02:06:20+00:00",
+  "split": {
+    "history": [
+      "ratings_T1.parquet",
+      "ratings_T2.parquet"
+    ],
+    "eval": "ratings_T3.parquet"
+  },
+  "relevance": "T3 rating >= 4.0",
+  "k": 10,
+  "hybrid_version": "v4",
+  "groups": [
+    {
+      "group": "<=5",
+      "group_label": "≤ 5 phim",
+      "num_users": 0,
+      "ndcg10_content": null,
+      "ndcg10_hybrid": null
+    },
+    {
+      "group": "6-20",
+      "group_label": "6–20 phim",
+      "num_users": 66,
+      "ndcg10_content": 0.0142,
+      "ndcg10_hybrid": 0.0853
+    },
+    {
+      "group": "21-50",
+      "group_label": "21–50 phim",
+      "num_users": 204,
+      "ndcg10_content": 0.0186,
+      "ndcg10_hybrid": 0.1104
+    },
+    {
+      "group": ">50",
+      "group_label": "> 50 phim",
+      "num_users": 322,
+      "ndcg10_content": 0.025,
+      "ndcg10_hybrid": 0.1265
+    }
+  ],
+  "note": "Dữ liệu chia 60/20/20 theo từng người dùng nên mọi user đều có tối thiểu 16 phim trong lịch sử T1+T2; vì vậy nhóm '≤ 5 phim' không có người dùng nào (num_users=0)."
+}

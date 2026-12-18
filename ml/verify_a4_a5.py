@@ -25,6 +25,8 @@ from pathlib import Path
 
 _TMP_DIR = tempfile.mkdtemp(prefix="cinematch_a4_")
 os.environ["DATABASE_URL"] = f"sqlite:///{(Path(_TMP_DIR) / 'profile_verify.db').as_posix()}"
+os.environ.setdefault("JWT_SECRET_KEY", "jwt_verify_a4_secret_0123456789abcdef")
+os.environ.setdefault("JWT_ALGORITHM", "HS256")
 
 import numpy as np  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
@@ -32,8 +34,10 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from backend.api.events import router as events_router  # noqa: E402
 from backend.api.profile import router as profile_router  # noqa: E402
+from backend.auth.security import create_access_token  # noqa: E402
 from backend.db.database import Base, get_engine, get_session_factory  # noqa: E402
 from backend.db.events import record_interaction  # noqa: E402
+from backend.db.models import User  # noqa: E402
 from ml.profile import (  # noqa: E402
     build_profile,
     cache_size,
@@ -176,19 +180,36 @@ def run() -> None:
     app.include_router(profile_router)
     client = TestClient(app)
 
-    res = client.get("/api/profile/888")
-    check(res.status_code == 200, f"GET /api/profile/888 -> {res.status_code}")
+    # Gắn JWT admin hợp lệ (lưu trong SQLite tạm) để gọi API theo luật auth mới:
+    # admin được xem hồ sơ user khác, bật include_vector và refresh hộ.
+    admin_session = session_factory()
+    try:
+        admin = User(username="a4_verify_admin", hashed_password=None, role="admin", is_active=True)
+        admin_session.add(admin)
+        admin_session.commit()
+        admin_session.refresh(admin)
+        admin_id = int(admin.user_id)
+    finally:
+        admin_session.close()
+    admin_token = create_access_token(
+        {"sub": str(admin_id), "user_id": admin_id, "username": "a4_verify_admin", "role": "admin"}
+    )
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    res = client.get("/api/profile/888", headers=admin_headers)
+    check(res.status_code == 200, f"GET /api/profile/888 (token admin) -> {res.status_code}")
     check(res.json()["has_profile"] is False, "Người dùng mới: has_profile=false")
 
-    before = client.get("/api/profile/90001").json()
+    before = client.get("/api/profile/90001", headers=admin_headers).json()
     check(before["interaction_count"] == 7, f"Hồ sơ qua API có 7 tương tác (có {before['interaction_count']})")
 
     res = client.post(
         "/api/feedback",
         json={"movie_id": 2, "action": "dislike", "user_id": 90001},
+        headers=admin_headers,
     )
-    check(res.status_code == 201, f"POST /api/feedback -> {res.status_code}")
-    after = client.get("/api/profile/90001").json()
+    check(res.status_code == 201, f"POST /api/feedback (token admin, user_id=90001) -> {res.status_code}")
+    after = client.get("/api/profile/90001", headers=admin_headers).json()
     check(after["interaction_count"] == 8, "API thấy ngay tương tác mới (A5, không cần refresh tay)")
     check(2 in after["excluded_movie_ids"], "Phim vừa dislike nằm trong excluded_movie_ids")
     check(
@@ -196,11 +217,11 @@ def run() -> None:
         "Điểm thể loại đổi ngay sau tương tác",
     )
 
-    detail = client.get("/api/profile/90001", params={"include_vector": True}).json()
+    detail = client.get("/api/profile/90001", params={"include_vector": True}, headers=admin_headers).json()
     check(len(detail["preference_vector"]) == detail["preference_vector_size"], "include_vector trả đúng số chiều")
     check(abs(detail["preference_vector_norm"] - 1.0) < 1e-5, "Vector trả về đã chuẩn hoá L2")
 
-    forced = client.post("/api/profile/90001/refresh").json()
+    forced = client.post("/api/profile/90001/refresh", headers=admin_headers).json()
     check(forced["user_id"] == 90001, "POST /api/profile/{user_id}/refresh chạy được")
 
     guest_api = client.get("/api/profile/session/guest-abc").json()

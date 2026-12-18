@@ -18,9 +18,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from backend.auth.dependencies import get_current_user_optional, resolve_actor
 from backend.db.database import get_db
 from backend.db.events import record_impression, record_interaction
-from backend.db.models import Impression
+from backend.db.models import Impression, User
 from backend.schemas.events import (
     FeedbackCreate,
     FeedbackCreatedResponse,
@@ -82,17 +83,30 @@ def _position_in_impression(impression: Impression, movie_id: int) -> int | None
 
 
 @router.post("/events", response_model=ImpressionCreatedResponse, status_code=status.HTTP_201_CREATED)
-def create_impression(payload: ImpressionCreate, db: Session = Depends(get_db)) -> ImpressionCreatedResponse:
+def create_impression(
+    payload: ImpressionCreate,
+    db: Session = Depends(get_db),
+    current_user: User | None = Depends(get_current_user_optional),
+) -> ImpressionCreatedResponse:
     """
     Ghi danh sách phim vừa hiển thị cho người dùng.
+
+    Đã đăng nhập: dùng `current_user.user_id` (không cho ghi hộ người khác).
+    Khách: chỉ được dùng `session_key`.
 
     Trả về `impression_id`. Dùng ID này làm `impression_id` khi gửi `POST /api/feedback`,
     nhờ vậy biết được phim nào người dùng thấy nhưng bỏ qua.
     """
+    eff_user_id, eff_session_key = resolve_actor(current_user, payload.user_id, payload.session_key)
+    if eff_user_id is None and not eff_session_key:
+        raise HTTPException(
+            status_code=422,
+            detail="Cần `user_id` hoặc `session_key` (hoặc gửi token đăng nhập).",
+        )
     impression = record_impression(
         db,
-        user_id=payload.user_id,
-        session_key=payload.session_key,
+        user_id=eff_user_id,
+        session_key=eff_session_key,
         request_id=payload.request_id,
         surface=payload.surface,
         context=payload.context,
@@ -112,14 +126,22 @@ def create_impression(payload: ImpressionCreate, db: Session = Depends(get_db)) 
 
 
 @router.post("/feedback", response_model=FeedbackCreatedResponse, status_code=status.HTTP_201_CREATED)
-def create_feedback(payload: FeedbackCreate, db: Session = Depends(get_db)) -> FeedbackCreatedResponse:
+def create_feedback(
+    payload: FeedbackCreate,
+    db: Session = Depends(get_db),
+    current_user: User | None = Depends(get_current_user_optional),
+) -> FeedbackCreatedResponse:
     """
     Ghi một hành vi của người dùng với một phim.
+
+    Đã đăng nhập: dùng `current_user.user_id` (không cho ghi hộ người khác).
+    Khách: chỉ được dùng `session_key`.
 
     Hệ thống tự phân loại tín hiệu và trả về trọng số đã lưu:
     - xem dưới 10 giây -> `watch_short`, trọng số 0.0 (bấm nhầm);
     - `not_interested`, `dislike`, `rating <= 2.5` -> trọng số âm và bật cờ loại trừ.
     """
+    eff_user_id, eff_session_key = resolve_actor(current_user, payload.user_id, payload.session_key)
     impression = None
     if payload.impression_id is not None:
         impression = db.get(Impression, payload.impression_id)
@@ -128,9 +150,23 @@ def create_feedback(payload: FeedbackCreate, db: Session = Depends(get_db)) -> F
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Không tìm thấy lượt hiển thị impression_id={payload.impression_id}.",
             )
+        if impression.user_id is not None:
+            is_admin = current_user is not None and str(current_user.role) == "admin"
+            if not is_admin and (eff_user_id is None or int(eff_user_id) != int(impression.user_id)):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Không được thao tác trên lượt hiển thị của người dùng khác.",
+                )
 
-    user_id = payload.user_id if payload.user_id is not None else (impression.user_id if impression else None)
-    session_key = payload.session_key or (impression.session_key if impression else None)
+    if eff_user_id is None and not eff_session_key and impression is not None:
+        if impression.user_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cần đăng nhập để dùng lượt hiển thị của tài khoản.",
+            )
+        eff_session_key = impression.session_key
+    user_id = eff_user_id
+    session_key = eff_session_key
     if user_id is None and not session_key:
         raise HTTPException(
             status_code=422,  # dữ liệu thiếu người dùng -> lỗi kiểm tra dữ liệu vào
@@ -174,14 +210,25 @@ def create_feedback(payload: FeedbackCreate, db: Session = Depends(get_db)) -> F
 
 
 @router.get("/events/{impression_id}", response_model=ImpressionCreatedResponse)
-def get_impression(impression_id: int, db: Session = Depends(get_db)) -> ImpressionCreatedResponse:
-    """Đọc lại một lượt hiển thị (tiện kiểm tra sau khi gửi sự kiện)."""
+def get_impression(
+    impression_id: int,
+    db: Session = Depends(get_db),
+    current_user: User | None = Depends(get_current_user_optional),
+) -> ImpressionCreatedResponse:
+    """Đọc lại một lượt hiển thị (chỉ chủ tài khoản hoặc admin nếu lượt đó gắn user_id)."""
     impression = db.get(Impression, impression_id)
     if impression is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Không tìm thấy lượt hiển thị impression_id={impression_id}.",
         )
+    if impression.user_id is not None:
+        is_admin = current_user is not None and str(current_user.role) == "admin"
+        if not is_admin and (current_user is None or int(current_user.user_id) != int(impression.user_id)):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Không được xem lượt hiển thị của người dùng khác.",
+            )
     return ImpressionCreatedResponse(
         impression_id=impression.id,
         item_count=impression.item_count,

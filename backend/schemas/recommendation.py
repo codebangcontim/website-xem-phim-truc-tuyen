@@ -19,6 +19,11 @@ class RecommendRequest(BaseModel):
         default_factory=dict,
         description="Bản đồ {movie_id: rating_hoặc_trọng_số} cập nhật tức thời cho tài khoản mới trên Web.",
     )
+    session_key: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Mã phiên khách chưa đăng nhập, dùng để nạp hồ sơ sở thích từ tương tác A2–A5.",
+    )
     disliked_movie_ids: list[int] = Field(
         default_factory=list,
         description="Danh sách phim người dùng đã bấm 'Không quan tâm' hoặc chấm thấp.",
