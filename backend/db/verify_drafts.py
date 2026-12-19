@@ -32,6 +32,7 @@ _REAL_TFIDF = _ROOT / "models" / "tfidf.pkl"
 _TMP_TFIDF = _TMP_DIR / "tfidf.pkl"
 
 os.environ["DATABASE_URL"] = f"sqlite:///{(_TMP_DIR / 'verify_drafts.db').as_posix()}"
+os.environ["AUTO_SEED_MOVIES"] = "0"  # các bước dưới kiểm tra trường hợp kho trống
 shutil.copyfile(_REAL_TFIDF, _TMP_TFIDF)
 os.utime(_TMP_TFIDF, None)
 

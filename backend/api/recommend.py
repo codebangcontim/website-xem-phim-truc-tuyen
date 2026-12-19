@@ -7,8 +7,13 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
 
+from backend.auth.dependencies import get_current_user_optional
+from backend.db.database import get_db
+from backend.db.models import User
+from backend.db.user_settings import adult_allowed
 from backend.schemas.recommendation import RecommendRequest, RecommendResponse
 from backend.services.inference_service import inference_service
 from backend.services.poster_service import resolve_posters_batch
@@ -85,14 +90,31 @@ def _enrich_with_profile(payload: RecommendRequest) -> None:
 
 
 @router.post("", response_model=RecommendResponse)
-def get_personalized_recommendations(payload: RecommendRequest) -> RecommendResponse:
+def get_personalized_recommendations(
+    payload: RecommendRequest,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: Session = Depends(get_db),
+) -> RecommendResponse:
     """
     Trả về Top-K phim cá nhân hoá kèm lý do giải thích từ LightGBM SHAP,
     nhãn khám phá (8+2), phiên bản mô hình đang chạy và thời gian suy luận (ms).
     """
-    _enrich_with_profile(payload)
+    if current_user is not None:
+        # Tài khoản web: danh tính và tuổi lấy từ token, không tin số client gửi lên.
+        payload.user_id = int(current_user.user_id)
+        payload.allow_adult = adult_allowed(db, payload.user_id)
+        _enrich_with_profile(payload)
+        # `user_id` của web và của MovieLens (1-610) là hai dãy số khác nhau. Bỏ đi trước khi
+        # suy luận để tài khoản web số 5 không nhận đề xuất của người dùng MovieLens số 5.
+        payload.user_id = None
+    elif payload.user_id is None:
+        _enrich_with_profile(payload)
+    # Còn lại: có `user_id` nhưng không có token -> chỉ là người dùng MovieLens để thử mô hình,
+    # không đọc dữ liệu tài khoản web nào.
     res = inference_service.recommend(payload)
-    posters = resolve_posters_batch([(item.movie_id, item.title) for item in res.items])
+    posters = resolve_posters_batch(
+        [(item.movie_id, item.title) for item in res.items if not item.poster_url]
+    )
     for item in res.items:
         url = posters.get(str(item.movie_id))
         if url:

@@ -14,9 +14,14 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 
+from backend.auth.dependencies import get_current_user_optional
+from backend.db.database import get_db
+from backend.db.models import User
+from backend.db.user_settings import adult_allowed, history_allowed
 from backend.services.inference_service import inference_service
 from backend.services.poster_service import attach_posters_to_dicts
 from ml.build_ranking_data import compute_features_for_user_candidates
@@ -82,12 +87,7 @@ def _personalized_catalog_search(
         return []
 
     user_ratings = (user or {}).get("user_ratings") or {}
-    user_id = (user or {}).get("user_id")
-    user_key: int | dict[int, float] | None = None
-    if user_ratings:
-        user_key = {int(k): float(v) for k, v in user_ratings.items()}
-    elif isinstance(user_id, int) and user_id in ctx.user_seen:
-        user_key = user_id
+    user_key = {int(k): float(v) for k, v in user_ratings.items()} or None
 
     if user_key is not None and inference_service.ranker_model is not None:
         cands = [int(m["movie_id"]) for m in shortlist]
@@ -103,7 +103,13 @@ def _personalized_catalog_search(
         )
         ranked = inference_service.ranker_model.rank_candidates_df(feat_df)
         score_map = {rec["movie_id"]: rec["score"] for rec in ranked}
-        shortlist.sort(key=lambda m: score_map.get(int(m["movie_id"]), -999.0), reverse=True)
+        # Gộp hai thứ hạng: đúng câu hỏi (nặng hơn) và hợp gu. Chỉ xếp theo gu thì phim lệch
+        # câu hỏi có thể nhảy lên đầu.
+        taste_rank = {int(rec["movie_id"]): i for i, rec in enumerate(ranked)}
+        order = {
+            mid: 0.6 * i + 0.4 * taste_rank.get(mid, len(cands)) for i, mid in enumerate(cands)
+        }
+        shortlist.sort(key=lambda m: order[int(m["movie_id"])])
         for m in shortlist:
             m["score"] = round(float(score_map.get(int(m["movie_id"]), 0.0)), 4)
 
@@ -121,13 +127,23 @@ def get_chat_config() -> dict[str, Any]:
     }
 
 
+def _bind_identity(payload: ChatRequest, current_user: User | None, db: Session) -> None:
+    """
+    Danh tính lấy từ token, không tin `user_id` client gửi (tránh ghi hộ người khác và
+    tránh nhầm tài khoản web với người dùng MovieLens cùng số).
+    """
+    payload.user_id = int(current_user.user_id) if current_user is not None else None
+    if current_user is not None:
+        payload.allow_adult = adult_allowed(db, payload.user_id)
+        payload.birth_year = None
+
+
 def _run_chat(payload: ChatRequest) -> dict[str, Any]:
     """Chạy một lượt tìm phim bằng chat (dùng chung cho `/api/chat` và `/chat/search`)."""
     if inference_service.ctx is None:
         inference_service.startup_load()
 
     user_ctx = {
-        "user_id": payload.user_id,
         "user_ratings": payload.user_ratings,
         "seen_movie_ids": list(payload.user_ratings.keys()),
         "disliked_movie_ids": payload.disliked_movie_ids,
@@ -149,6 +165,8 @@ def _run_chat(payload: ChatRequest) -> dict[str, Any]:
     )
     if isinstance(res.get("movies"), list):
         attach_posters_to_dicts(res["movies"])
+        for movie in res["movies"]:
+            movie.pop("overview_index", None)  # văn bản đã chuẩn hoá, không dành cho người xem
     return res
 
 
@@ -195,13 +213,24 @@ def _record_chat_query(payload: ChatRequest, result: dict[str, Any]) -> None:
 
 
 @router.post("")
-def ask_chat_ai(payload: ChatRequest) -> dict[str, Any]:
+def ask_chat_ai(
+    payload: ChatRequest,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _bind_identity(payload, current_user, db)
     return _run_chat(payload)
 
 
 @search_router.post("/search")
-def search_chat_ai(payload: ChatRequest) -> dict[str, Any]:
+def search_chat_ai(
+    payload: ChatRequest,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
     """Alias A9 cho B: tìm phim bằng ngôn ngữ tự nhiên, dùng chung engine với `/api/chat`."""
+    _bind_identity(payload, current_user, db)
     res = _run_chat(payload)
-    _record_chat_query(payload, res)
+    if payload.user_id is None or history_allowed(db, payload.user_id):
+        _record_chat_query(payload, res)
     return res

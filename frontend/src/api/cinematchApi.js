@@ -5,6 +5,7 @@
  *   để trang chủ và Chat AI không bao giờ bị trống.
  */
 
+import { authHeaders, fetchMovies, notifyIfUnauthorized } from "./accountApi";
 import { fetchPersonalizedRecommendations } from "./systemModelsApi";
 import {
   FEATURED_MOVIES,
@@ -136,10 +137,14 @@ function buildLocalFallbackRecommendations(payload) {
 export async function getRecommendations(payload) {
   try {
     const res = await fetchPersonalizedRecommendations(payload);
+    const items = res.items || [];
+    // Bổ sung năm, đạo diễn... từ kho; lỗi thì vẫn hiện danh sách đề xuất
+    const details = await fetchMovies(items.map((m) => m.movie_id)).catch(() => []);
+    const byId = new Map(details.map((m) => [m.movie_id, m]));
     return {
       ...res,
       source: "fastapi",
-      items: (res.items || []).map(enrichMovieRecord),
+      items: items.map((m) => enrichMovieRecord({ ...byId.get(m.movie_id), ...m })),
     };
   } catch {
     const fallback = buildLocalFallbackRecommendations(payload);
@@ -151,13 +156,18 @@ export async function getRecommendations(payload) {
   }
 }
 
-export async function sendChatMessage(payload) {
+/**
+ * `record = true` (đã đăng nhập và đồng ý lưu lịch sử): gọi /chat/search để máy chủ ghi lại câu hỏi.
+ * Ngược lại gọi /api/chat, cùng bộ xử lý nhưng không ghi.
+ */
+export async function sendChatMessage(payload, { record = false } = {}) {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/chat`, {
+    const res = await fetch(`${API_BASE_URL}${record ? "/chat/search" : "/api/chat"}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify(payload),
     });
+    notifyIfUnauthorized(res);
     if (!res.ok) throw new Error(`Chat API error: ${res.status}`);
     const data = await res.json();
     return {

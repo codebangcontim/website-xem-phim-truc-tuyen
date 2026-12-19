@@ -1,0 +1,209 @@
+/* Trang Kho phim: tìm, lọc và lướt toàn bộ phim */
+.br {
+  --br-muted: #b3b3b3;
+  --br-line: rgba(255, 255, 255, 0.28);
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 100px 4% 24px;
+}
+
+.br *:focus-visible {
+  outline: 2px solid var(--nf-red);
+  outline-offset: 2px;
+}
+
+.br-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 32px;
+  flex-wrap: wrap;
+}
+
+.br-title {
+  margin: 0;
+  font-size: clamp(28px, 1.6vw + 16px, 38px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.br-search {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  flex: 1 1 320px;
+  max-width: 520px;
+}
+
+.br-search > svg {
+  position: absolute;
+  left: 14px;
+  top: 13px;
+  color: #a3a3a3;
+  pointer-events: none;
+}
+
+.br-search input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 14px 0 42px;
+  border-radius: 4px;
+  border: 1px solid var(--br-line);
+  background: #1f1f1f;
+  color: #ffffff;
+  font-size: 16px;
+}
+
+.br-search input::placeholder {
+  color: #a3a3a3;
+}
+
+.br-genres {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.br-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 0 15px;
+  border-radius: 999px;
+  border: 1px solid var(--br-line);
+  background: transparent;
+  color: #e5e5e5;
+  font-size: 15px;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.br-chip[aria-pressed="true"] {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #000000;
+}
+
+.br-bar {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: 20px 0 22px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.br-select {
+  display: grid;
+  gap: 5px;
+  font-size: 14px;
+  color: var(--br-muted);
+}
+
+.br-select select {
+  height: 44px;
+  min-width: 170px;
+  padding: 0 12px;
+  border-radius: 4px;
+  border: 1px solid var(--br-line);
+  background: #1f1f1f;
+  color: #ffffff;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.br-count {
+  margin: 0 0 0 auto;
+  line-height: 44px;
+  font-size: 15px;
+  color: var(--br-muted);
+}
+
+.br-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: #ffffff;
+  font-size: 15px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.br-grid {
+  transition: opacity 150ms ease;
+}
+
+.br-grid.is-stale {
+  opacity: 0.4;
+}
+
+.br-empty {
+  padding: 40px 0;
+  font-size: 16px;
+  color: #e5e5e5;
+}
+
+.br-empty p {
+  margin: 0 0 16px;
+}
+
+.br-empty .br-grid {
+  margin-top: 28px;
+}
+
+.br-end {
+  display: grid;
+  justify-items: center;
+  min-height: 80px;
+  padding-top: 28px;
+  color: var(--br-muted);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .br-chip[aria-pressed="false"]:hover {
+    border-color: #ffffff;
+    background: rgba(255, 255, 255, 0.08);
+  }
+}
+
+@media (max-width: 640px) {
+  .br {
+    padding-top: 86px;
+  }
+  /* Thể loại vuốt ngang để phim hiện ngay trong màn hình đầu */
+  .br-genres {
+    flex-wrap: nowrap;
+    margin: 18px -4% 0;
+    padding: 2px 4%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .br-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin: 16px 0;
+  }
+  .br-select select {
+    width: 100%;
+    min-width: 0;
+  }
+  .br-count {
+    margin: 0;
+    align-self: end;
+  }
+  .br .nf-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+}

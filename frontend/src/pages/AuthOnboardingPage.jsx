@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
-import { Check } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Check, Eye, EyeOff } from "lucide-react";
 import { ALL_GENRES, FEATURED_MOVIES, GENRE_VI_MAP } from "../data/featuredCatalog";
 import { useUserSession } from "../context/UserSessionContext";
 import MovieThumb from "../components/MovieThumb";
@@ -15,57 +15,271 @@ const WALL_POSTERS = [...FEATURED_MOVIES, ...FEATURED_MOVIES]
   .filter((m) => m.posterUrl)
   .slice(0, 40);
 
-function validateAccount({ name, email, birthYear }) {
+const THIS_YEAR = new Date().getFullYear();
+
+/** Kiểm tra trước khi gửi; luật khớp với máy chủ (backend/auth/schemas.py). */
+function validate(mode, f) {
   const errors = {};
-  if (!name.trim()) errors.name = "Nhập tên hiển thị, ví dụ Minh Anh.";
-  if (!/^\S+@\S+\.\S+$/.test(email.trim())) errors.email = "Nhập email có ký tự @, ví dụ ban@gmail.com.";
-  const y = Number(birthYear);
-  if (!Number.isInteger(y) || y < 1930 || y > 2020) errors.birthYear = "Nhập năm sinh từ 1930 đến 2020.";
+  if (mode === "login") {
+    if (!f.username.trim()) errors.username = "Nhập tên đăng nhập.";
+    if (!f.password) errors.password = "Nhập mật khẩu.";
+    return errors;
+  }
+  if (!/^\S{3,64}$/.test(f.username.trim()))
+    errors.username = "Tên đăng nhập cần ít nhất 3 ký tự, không có khoảng trắng.";
+  if (f.password.length < 6) errors.password = "Mật khẩu cần ít nhất 6 ký tự.";
+  if (!f.name.trim()) errors.name = "Nhập tên hiển thị, ví dụ Minh Anh.";
+  if (f.email.trim() && !/^\S+@\S+\.\S+$/.test(f.email.trim()))
+    errors.email = "Email cần có dạng ten@gmail.com, hoặc để trống.";
+  const y = Number(f.birthYear);
+  if (!Number.isInteger(y) || y < 1920 || y > THIS_YEAR) errors.birthYear = `Nhập năm sinh từ 1920 đến ${THIS_YEAR}.`;
   return errors;
 }
 
-function Steps({ step, setStep }) {
+const FIELD_ORDER = ["username", "password", "name", "birthYear", "email"];
+
+function Steps({ step }) {
   return (
     <ol className="ob-steps" aria-label="Các bước đăng ký">
-      <li>
-        <button
-          type="button"
-          className={`ob-step ${step === 2 ? "is-done" : ""}`}
-          aria-current={step === 1 ? "step" : undefined}
-          onClick={() => setStep(1)}
+      {["Tài khoản", "Chọn phim"].map((label, i) => (
+        <li
+          key={label}
+          className={`ob-step ${step > i + 1 ? "is-done" : ""}`}
+          aria-current={step === i + 1 ? "step" : undefined}
         >
-          Bước 1 · Tài khoản
-        </button>
-      </li>
-      <li>
-        <button
-          type="button"
-          className="ob-step"
-          aria-current={step === 2 ? "step" : undefined}
-          onClick={() => setStep(2)}
-        >
-          Bước 2 · Chọn phim
-        </button>
-      </li>
+          Bước {i + 1} · {label}
+        </li>
+      ))}
     </ol>
   );
 }
 
-export default function AuthOnboardingPage() {
-  const location = useLocation();
+function Field({ id, label, error, hint, children, ...input }) {
+  return (
+    <div className="ob-field">
+      <label htmlFor={id}>{label}</label>
+      <div className="ob-field__box">
+        <input
+          id={id}
+          aria-invalid={error ? "true" : undefined}
+          aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
+          {...input}
+        />
+        {children}
+      </div>
+      {error ? (
+        <p id={`${id}-error`} className="ob-error">
+          {error}
+        </p>
+      ) : (
+        hint && (
+          <p id={`${id}-hint`} className="ob-hint">
+            {hint}
+          </p>
+        )
+      )}
+    </div>
+  );
+}
+
+function AccountForm() {
+  const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const { user, preferredGenres, registerOrLogin, completeOnboarding, skipOnboarding } =
-    useUserSession();
+  const { signIn, signUp, skipOnboarding } = useUserSession();
+  const mode = params.get("mode") === "register" ? "register" : "login";
+  const isLogin = mode === "login";
 
-  const initialStep = location.pathname === "/onboarding" && user ? 2 : 1;
-  const [step, setStep] = useState(initialStep);
-
-  const [name, setName] = useState(user?.name || "");
-  const [email, setEmail] = useState(user?.email || "");
-  const [birthYear, setBirthYear] = useState(String(user?.birthYear || "2003"));
-  const [consent, setConsent] = useState(user ? user.consentTelemetry === true : true);
+  const [form, setForm] = useState({ username: "", password: "", name: "", birthYear: "", email: "" });
+  const [consent, setConsent] = useState(true);
+  const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState({});
-  const fieldRefs = { name: useRef(null), email: useRef(null), birthYear: useRef(null) };
+  const [failure, setFailure] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const bind = (key) => ({
+    id: `ob-${key}`,
+    value: form[key],
+    error: errors[key],
+    onChange: (e) => setForm((f) => ({ ...f, [key]: e.target.value })),
+  });
+
+  const switchMode = (next) => {
+    setErrors({});
+    setFailure("");
+    setParams(next === "register" ? { mode: "register" } : {}, { replace: true });
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    const found = validate(mode, form);
+    setErrors(found);
+    setFailure("");
+    const firstBad = FIELD_ORDER.find((k) => found[k]);
+    if (firstBad) {
+      document.getElementById(`ob-${firstBad}`)?.focus();
+      return;
+    }
+    setBusy(true);
+    try {
+      // Thành công thì AuthOnboardingPage tự chuyển trang theo trạng thái tài khoản
+      if (isLogin) await signIn({ username: form.username.trim(), password: form.password });
+      else
+        await signUp({
+          username: form.username.trim(),
+          password: form.password,
+          name: form.name.trim(),
+          email: form.email.trim(),
+          birthYear: form.birthYear,
+          historyConsent: consent,
+        });
+    } catch (err) {
+      setFailure(err.message);
+      setBusy(false);
+    }
+  };
+
+  const passwordField = (
+    <Field
+      {...bind("password")}
+      label="Mật khẩu"
+      type={showPassword ? "text" : "password"}
+      autoComplete={isLogin ? "current-password" : "new-password"}
+      maxLength={128}
+      hint={isLogin ? null : "Ít nhất 6 ký tự."}
+    >
+      <button
+        type="button"
+        className="ob-eye"
+        aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+        aria-pressed={showPassword}
+        onClick={() => setShowPassword((v) => !v)}
+      >
+        {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+      </button>
+    </Field>
+  );
+
+  const usernameField = (
+    <Field
+      {...bind("username")}
+      label="Tên đăng nhập"
+      autoComplete="username"
+      autoCapitalize="none"
+      spellCheck={false}
+      maxLength={64}
+    />
+  );
+
+  return (
+    <section className="ob ob-auth ob-enter" aria-labelledby="ob-auth-title">
+      <div className="ob-wall" aria-hidden="true">
+        {WALL_POSTERS.map((m, i) => (
+          <img key={`${m.movie_id}-${i}`} src={m.posterUrl} alt="" referrerPolicy="no-referrer" />
+        ))}
+      </div>
+
+      <div className={`ob-card ${isLogin ? "" : "ob-card--wide"}`}>
+        {!isLogin && <Steps step={1} />}
+        <h1 id="ob-auth-title" className="ob-title">
+          {isLogin ? "Đăng nhập CineMatch" : "Đăng ký xem phim trên CineMatch"}
+        </h1>
+        <p className="ob-lead ob-rise">
+          {isLogin
+            ? "Top 10, danh sách và phim bạn đã chấm vẫn ở đây."
+            : `Chọn vài phim bạn thích, CineMatch xếp ngay 10 phim hợp gu từ kho ${CATALOG_SIZE} phim.`}
+        </p>
+
+        <form key={mode} className="ob-form ob-rise" style={{ "--d": "60ms" }} onSubmit={handleSubmit} noValidate>
+          {isLogin ? (
+            <>
+              {usernameField}
+              {passwordField}
+            </>
+          ) : (
+            <>
+              <div className="ob-pair">
+                {usernameField}
+                {passwordField}
+              </div>
+              <div className="ob-pair">
+                <Field {...bind("name")} label="Tên hiển thị" autoComplete="name" maxLength={255} />
+                <Field
+                  {...bind("birthYear")}
+                  label="Năm sinh"
+                  inputMode="numeric"
+                  autoComplete="bday-year"
+                  maxLength={4}
+                  hint="Để ẩn phim người lớn nếu bạn dưới 18."
+                />
+              </div>
+              <Field
+                {...bind("email")}
+                label="Email (không bắt buộc)"
+                type="email"
+                autoComplete="email"
+                maxLength={255}
+              />
+              <label className="ob-consent">
+                <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+                <span>
+                  Cho phép lưu hoạt động xem phim và câu hỏi chat để đề xuất sát gu hơn. Bạn tắt hoặc xoá
+                  được bất cứ lúc nào trong Hồ sơ sở thích.
+                </span>
+              </label>
+            </>
+          )}
+
+          <p className="ob-status" role="alert">
+            {failure}
+          </p>
+
+          <div className="ob-actions">
+            <button type="submit" className="ob-btn ob-btn--primary" disabled={busy}>
+              {busy ? "Đang xử lý..." : isLogin ? "Đăng nhập" : "Tiếp tục chọn phim"}
+            </button>
+          </div>
+        </form>
+
+        <p className="ob-switch">
+          {isLogin ? "Chưa có tài khoản?" : "Đã có tài khoản?"}{" "}
+          <button type="button" onClick={() => switchMode(isLogin ? "register" : "login")}>
+            {isLogin ? "Đăng ký" : "Đăng nhập"}
+          </button>
+        </p>
+        <p className="ob-switch ob-switch--guest">
+          <button
+            type="button"
+            onClick={() => {
+              skipOnboarding();
+              navigate("/");
+            }}
+          >
+            Xem thử không cần tài khoản
+          </button>
+        </p>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * /auth        : đăng nhập hoặc đăng ký. Đã đăng nhập thì tự chuyển đi: tài khoản chưa chọn phim
+ *                lần nào -> /onboarding, còn lại -> trang chủ.
+ * /onboarding  : chọn phim khởi động nguội (hoặc chọn lại, mở từ Hồ sơ).
+ */
+export default function AuthOnboardingPage() {
+  const { pathname } = useLocation();
+  const { user, isAccount } = useUserSession();
+  if (pathname === "/onboarding") return <PickMovies />;
+  if (isAccount) return <Navigate to={user.onboardingCompleted ? "/" : "/onboarding"} replace />;
+  return <AccountForm />;
+}
+
+function PickMovies() {
+  const navigate = useNavigate();
+  const { user, isAccount, preferredGenres, completeOnboarding, skipOnboarding } = useUserSession();
+  const [isFirstTime] = useState(!user?.onboardingCompleted);
 
   const [selectedIds, setSelectedIds] = useState([]);
   const [selectedGenres, setSelectedGenres] = useState(preferredGenres || []);
@@ -75,20 +289,7 @@ export default function AuthOnboardingPage() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [step]);
-
-  const handleAccountSubmit = (e) => {
-    e.preventDefault();
-    const found = validateAccount({ name, email, birthYear });
-    setErrors(found);
-    const firstBad = ["name", "email", "birthYear"].find((k) => found[k]);
-    if (firstBad) {
-      fieldRefs[firstBad].current?.focus();
-      return;
-    }
-    registerOrLogin({ name, email, birthYear, consentTelemetry: consent });
-    setStep(2);
-  };
+  }, []);
 
   const toggleMovie = (mid) => {
     if (selectedIds.includes(mid)) {
@@ -114,120 +315,10 @@ export default function AuthOnboardingPage() {
   };
 
   const handleSkip = () => {
-    skipOnboarding();
-    navigate("/");
+    if (isFirstTime) skipOnboarding();
+    navigate(isFirstTime ? "/" : "/me/profile");
   };
 
-  const errorCount = Object.keys(errors).length;
-
-  /* ---------------------------- BƯỚC 1 ---------------------------- */
-  if (step === 1) {
-    const fieldProps = (key) => ({
-      ref: fieldRefs[key],
-      "aria-invalid": errors[key] ? "true" : undefined,
-      "aria-describedby": errors[key] ? `ob-${key}-error` : key === "birthYear" ? "ob-birthYear-hint" : undefined,
-    });
-
-    return (
-      <section className="ob ob-auth ob-enter" aria-labelledby="ob-auth-title">
-        <div className="ob-wall" aria-hidden="true">
-          {WALL_POSTERS.map((m, i) => (
-            <img key={`${m.movie_id}-${i}`} src={m.posterUrl} alt="" referrerPolicy="no-referrer" />
-          ))}
-        </div>
-
-        <div className="ob-card">
-          <Steps step={step} setStep={setStep} />
-
-          <h1 id="ob-auth-title" className="ob-title">
-            Đăng ký xem phim trên CineMatch
-          </h1>
-          <p className="ob-lead ob-rise">
-            Chọn vài phim bạn thích, CineMatch xếp ngay 10 phim hợp gu từ kho {CATALOG_SIZE} phim,
-            mỗi phim kèm một dòng lý do.
-          </p>
-
-          <form className="ob-form ob-rise" style={{ "--d": "60ms" }} onSubmit={handleAccountSubmit} noValidate>
-            <div className="ob-field">
-              <label htmlFor="ob-name">Tên hiển thị</label>
-              <input
-                id="ob-name"
-                autoComplete="name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                {...fieldProps("name")}
-              />
-              {errors.name && (
-                <p id="ob-name-error" className="ob-error">
-                  {errors.name}
-                </p>
-              )}
-            </div>
-
-            <div className="ob-field">
-              <label htmlFor="ob-email">Email</label>
-              <input
-                id="ob-email"
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                {...fieldProps("email")}
-              />
-              {errors.email && (
-                <p id="ob-email-error" className="ob-error">
-                  {errors.email}
-                </p>
-              )}
-            </div>
-
-            <div className="ob-field">
-              <label htmlFor="ob-birthYear">Năm sinh</label>
-              <input
-                id="ob-birthYear"
-                inputMode="numeric"
-                value={birthYear}
-                onChange={(e) => setBirthYear(e.target.value)}
-                {...fieldProps("birthYear")}
-              />
-              {errors.birthYear ? (
-                <p id="ob-birthYear-error" className="ob-error">
-                  {errors.birthYear}
-                </p>
-              ) : (
-                <p id="ob-birthYear-hint" className="ob-hint">
-                  Dưới 18 tuổi sẽ không thấy phim dành cho người lớn.
-                </p>
-              )}
-            </div>
-
-            <label className="ob-consent">
-              <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-              <span>
-                Cho phép lưu hoạt động xem phim và câu hỏi chat để đề xuất sát gu hơn. Bạn tắt hoặc xoá
-                được bất cứ lúc nào trong Hồ sơ sở thích.
-              </span>
-            </label>
-
-            <div className="ob-actions">
-              <button type="submit" className="ob-btn ob-btn--primary">
-                Tiếp tục chọn phim
-              </button>
-              <button type="button" className="ob-btn ob-btn--secondary" onClick={handleSkip}>
-                Bỏ qua, xem phim phổ biến
-              </button>
-            </div>
-
-            <p className="ob-status" role="status">
-              {errorCount > 0 ? `Còn ${errorCount} ô cần sửa.` : ""}
-            </p>
-          </form>
-        </div>
-      </section>
-    );
-  }
-
-  /* ---------------------------- BƯỚC 2 ---------------------------- */
   const nothingPicked = selectedIds.length === 0 && selectedGenres.length === 0;
   const countNote = limitHit
     ? "Đã đủ 5 phim. Bỏ chọn một phim để đổi."
@@ -238,13 +329,14 @@ export default function AuthOnboardingPage() {
   return (
     <section className="ob ob-pick ob-enter" aria-labelledby="ob-pick-title">
       <div className="ob-pick__head">
-        <Steps step={step} setStep={setStep} />
+        {isFirstTime && isAccount && <Steps step={2} />}
         <h1 id="ob-pick-title" className="ob-title">
           Chọn 3 đến 5 phim bạn thích
         </h1>
         <p className="ob-lead ob-rise">
-          CineMatch dùng các phim này để xếp Top 10 đầu tiên cho bạn. Thêm thể loại hay xem nếu muốn,
-          hoặc bỏ qua để xem phim phổ biến.
+          {isFirstTime
+            ? "CineMatch dùng các phim này để xếp Top 10 đầu tiên cho bạn. Thêm thể loại hay xem nếu muốn, hoặc bỏ qua để xem phim phổ biến."
+            : "Phim và thể loại bạn chọn được cộng thêm vào gu hiện tại, Top 10 đổi theo ngay."}
         </p>
       </div>
 
@@ -320,7 +412,7 @@ export default function AuthOnboardingPage() {
 
           <div className="ob-bar__actions">
             <button type="button" className="ob-btn ob-btn--secondary" onClick={handleSkip}>
-              Bỏ qua bước này
+              {isFirstTime ? "Bỏ qua bước này" : "Quay lại Hồ sơ"}
             </button>
             <button
               type="button"

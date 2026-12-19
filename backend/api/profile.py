@@ -32,7 +32,7 @@ router = APIRouter(prefix="/api/profile", tags=["Pillar 3 - User Profile"])
 me_router = APIRouter(tags=["Pillar 3 - User Profile (A9)"])
 
 
-def _recent_interactions(user_id: int | None, session_key: str | None, limit: int = 20) -> list[dict[str, Any]]:
+def _recent_interactions(user_id: int | None, session_key: str | None, limit: int = 60) -> list[dict[str, Any]]:
     """Đọc các tương tác gần đây của người dùng/phiên; lỗi DB chỉ ghi log."""
     try:
         from backend.db.database import get_session_factory
@@ -52,8 +52,12 @@ def _recent_interactions(user_id: int | None, session_key: str | None, limit: in
         logger.exception("Không đọc được tương tác gần đây cho user_id=%s session_key=%s", user_id, session_key)
         return []
 
+    from backend.services.catalog_service import get_movies
+
+    titles = {m["movie_id"]: m["title"] for m in get_movies(row.movie_id for row in rows)}
     items: list[dict[str, Any]] = []
     for row in rows:
+        context = row.context or {}
         occurred = row.occurred_at
         if occurred is not None:
             if occurred.tzinfo is None:
@@ -63,7 +67,9 @@ def _recent_interactions(user_id: int | None, session_key: str | None, limit: in
             {
                 "interaction_id": int(row.id),
                 "movie_id": int(row.movie_id),
+                "title": titles.get(int(row.movie_id), ""),
                 "action": row.action,
+                "context": {k: context[k] for k in ("surface", "query", "feedback") if k in context},
                 "result": row.result,
                 "rating": row.rating,
                 "signal_type": row.signal_type,

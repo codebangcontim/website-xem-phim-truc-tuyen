@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowDownRight,
@@ -12,11 +12,12 @@ import {
   Sparkles,
   Star,
 } from "lucide-react";
+import { fetchMyProfile } from "../api/accountApi";
 import { GENRE_VI_MAP } from "../data/featuredCatalog";
 import { useUserSession } from "../context/UserSessionContext";
 import MovieThumb from "../components/MovieThumb";
 import MovieRow from "../components/MovieRow";
-import { describeInteraction, displayTitle, relativeTimeVi } from "../lib/movieText";
+import { describeInteraction, displayTitle, fromServerEvents, relativeTimeVi } from "../lib/movieText";
 import "./ProfilePage.css";
 
 const KIND_ICON = {
@@ -46,8 +47,10 @@ export default function ProfilePage() {
     setHistoryConsent,
     favorites,
     dislikedIds,
-    interactions,
+    interactions: localInteractions,
     profileAnalytics,
+    isAccount,
+    profileVersion,
     getMovieById,
     clearHistory,
     logout,
@@ -55,7 +58,39 @@ export default function ProfilePage() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [historyCount, setHistoryCount] = useState(HISTORY_STEP);
 
-  const { genreChartData, topInfluentialMovies } = profileAnalytics;
+  // Có tài khoản: đọc hồ sơ máy chủ dựng từ bảng `interactions` (API /me/profile của A)
+  const [server, setServer] = useState(null);
+  useEffect(() => {
+    if (!isAccount) {
+      setServer(null);
+      return undefined;
+    }
+    let active = true;
+    fetchMyProfile()
+      .then((p) => active && setServer(p))
+      .catch(() => active && setServer(null));
+    return () => {
+      active = false;
+    };
+  }, [isAccount, profileVersion]);
+
+  const interactions = useMemo(
+    () => (server ? fromServerEvents(server.recent_interactions) : localInteractions),
+    [server, localInteractions]
+  );
+  // Đang tắt lưu lịch sử thì hồ sơ máy chủ đã cũ: tính từ sao, danh sách và phim đã ẩn
+  const useServerTaste = historyOn && server?.genre_affinities?.length > 0;
+  const genreChartData = useServerTaste
+    ? server.genre_affinities.map((g) => ({ ...g, genreVi: GENRE_VI_MAP[g.genre] || g.genre }))
+    : profileAnalytics.genreChartData;
+  const topInfluentialMovies = useServerTaste
+    ? server.top_influential_movies.map((m) => ({
+        movieId: m.movie_id,
+        title: m.title,
+        impact: m.weight,
+        genres: [],
+      }))
+    : profileAnalytics.topInfluentialMovies;
 
   // IMAX là định dạng chiếu, không phải thể loại: không đưa vào gu phim
   const realGenres = genreChartData.filter((g) => g.genre !== "IMAX");
@@ -105,7 +140,7 @@ export default function ProfilePage() {
             <h1 className="pf-title">Hồ sơ sở thích của bạn</h1>
             <p className="pf-who">
               {displayName}
-              {user?.email ? <span className="pf-dot"> · {user.email}</span> : null}
+              {isAccount ? <span className="pf-dot"> · {user.username}</span> : null}
             </p>
           </div>
         </div>
@@ -113,10 +148,14 @@ export default function ProfilePage() {
           <Link to="/onboarding" className="pf-btn pf-btn--secondary">
             Chọn lại phim yêu thích
           </Link>
-          {user && (
+          {isAccount ? (
             <button type="button" className="pf-btn pf-btn--ghost" onClick={logout}>
               <LogOut size={16} aria-hidden="true" /> Đăng xuất
             </button>
+          ) : (
+            <Link to="/auth?mode=register" className="pf-btn pf-btn--ghost">
+              Đăng ký để giữ lại gu phim
+            </Link>
           )}
         </div>
       </header>
@@ -225,7 +264,6 @@ export default function ProfilePage() {
           <MovieRow
             title="Danh sách của tôi"
             movies={favoriteMovies}
-            showReason={false}
             sourceContext="profile_my_list"
           />
         ) : (
@@ -302,7 +340,9 @@ export default function ProfilePage() {
             <span className="pf-privacy__value">
               {user?.allowAdult
                 ? "Bạn từ 18 tuổi trở lên, được xem mọi phim trong kho."
-                : "Phim dành cho người lớn đang được ẩn."}
+                : isAccount && user.birthYear
+                  ? "Bạn dưới 18 tuổi, phim dành cho người lớn được ẩn."
+                  : "Chưa có năm sinh nên phim dành cho người lớn được ẩn."}
             </span>
           </li>
           <li>
@@ -312,10 +352,10 @@ export default function ProfilePage() {
             <span className="pf-privacy__value pf-consent">
               <span>
                 {historyOn
-                  ? "Đang bật. Hoạt động và câu hỏi chat được lưu trên trình duyệt này để chọn phim cho bạn."
+                  ? "Đang bật. Hoạt động và câu hỏi chat được lưu vào tài khoản để chọn phim cho bạn."
                   : "Đang tắt. Chỉ giữ sao bạn chấm, Danh sách của tôi và phim bạn ẩn."}
               </span>
-              {user ? (
+              {isAccount ? (
                 <button
                   type="button"
                   role="switch"
@@ -325,7 +365,7 @@ export default function ProfilePage() {
                   onClick={() => setHistoryConsent(!historyOn)}
                 />
               ) : (
-                <Link to="/auth" className="pf-link">
+                <Link to="/auth?mode=register" className="pf-link">
                   Đăng ký để bật
                 </Link>
               )}
@@ -374,7 +414,7 @@ export default function ProfilePage() {
       <details className="pf-tech">
         <summary>Chi tiết kỹ thuật: tín hiệu và trọng số</summary>
         <p className="pf-sub">
-          Mỗi tương tác là một tín hiệu có trọng số (Kế hoạch v3.1, mục 5.1), nhân với độ gần đây để cập nhật hồ
+          Mỗi tương tác là một tín hiệu có trọng số (đọc từ <code>ml/config/signal_weights.json</code>), nhân với độ gần đây để cập nhật hồ
           sơ ngay lập tức.
         </p>
         <div className="pf-tech__scroll">

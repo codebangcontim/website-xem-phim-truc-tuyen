@@ -1,11 +1,15 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import * as api from "../api/accountApi";
+import { getToken, setToken, UNAUTHORIZED_EVENT } from "../api/accountApi";
 import { checkBackendHealth } from "../api/cinematchApi";
-import { FEATURED_MOVIES, FEATURED_MOVIE_MAP, GENRE_VI_MAP } from "../data/featuredCatalog";
+import { displayTitle } from "../lib/movieText";
+import { enrichMovieRecord, FEATURED_MOVIE_MAP, GENRE_VI_MAP } from "../data/featuredCatalog";
 
 const STORAGE_KEY = "cinematch_user_session_v31";
+const UNSYNCED_KEY = "cinematch_unsynced"; // còn thay đổi chưa gửi lên máy chủ
 
 const DEFAULT_STATE = {
-  user: null, // { id, name, email, birthYear, allowAdult, consentTelemetry, onboardingCompleted }
+  user: null, // { id, username, name, email, birthYear, allowAdult, consentTelemetry, onboardingCompleted, isGuest }
   preferredGenres: [],
   ratings: {}, // { [movieId]: 1..5 }
   impliedRatingIds: [], // movie_id[] có điểm do hệ thống suy ra (Yêu thích, trailer, chat), không phải người dùng chấm sao
@@ -15,9 +19,6 @@ const DEFAULT_STATE = {
   chatHistory: [], // [{ id, timestamp, query, reply, intent, movies, feedback: 'helpful'|'not_helpful'|null, fallbackUsed, latencyMs }]
   previousTop10Ids: [],
   knownMoviesMap: {}, // Cache metadata cho mọi phim trả về từ FastAPI (9734 phim) để hiển thị ở trang Chi tiết / Hồ sơ
-  customMovies: [], // Phim mới được Admin thêm trong cổng Quản trị (đồng bộ tức thời sang Web Người dùng)
-  editedMoviesMap: {}, // Bản chỉnh sửa metadata phim từ cổng Quản trị { [movieId]: partial }
-  deletedMovieIds: [], // Danh sách movie_id đã bị Admin gỡ khỏi danh mục
 };
 
 function loadInitialState() {
@@ -25,7 +26,10 @@ function loadInitialState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_STATE;
     const parsed = JSON.parse(raw);
-    return { ...DEFAULT_STATE, ...parsed };
+    const state = { ...DEFAULT_STATE, ...parsed };
+    // Không có token thì chỉ là khách (kể cả "tài khoản" tạo bằng bản cũ chưa có mật khẩu)
+    if (state.user && !getToken()) state.user = { ...state.user, isGuest: true, allowAdult: false };
+    return state;
   } catch {
     return DEFAULT_STATE;
   }
@@ -42,6 +46,64 @@ function historyAllowed(state) {
 
 function withEvents(state, events) {
   return historyAllowed(state) ? [...events, ...state.interactions].slice(0, 150) : state.interactions;
+}
+
+const GUEST = {
+  id: null,
+  name: "Khách",
+  birthYear: null,
+  allowAdult: false, // chưa khai năm sinh thì ẩn phim người lớn
+  consentTelemetry: false, // chưa được hỏi thì coi như chưa đồng ý
+  isGuest: true,
+};
+
+/** Lựa chọn chủ động, đồng bộ lên máy chủ cho mọi tài khoản. */
+function toLibrary(s) {
+  return {
+    ratings: s.ratings,
+    implied_rating_ids: s.impliedRatingIds,
+    favorites: s.favorites,
+    disliked_ids: s.dislikedIds,
+    preferred_genres: s.preferredGenres,
+  };
+}
+
+function toSettings(s) {
+  return {
+    birth_year: s.user.birthYear,
+    history_consent: historyAllowed(s),
+    onboarding_completed: Boolean(s.user.onboardingCompleted),
+    library: toLibrary(s),
+  };
+}
+
+/** Dựng phiên từ dữ liệu máy chủ; không giữ lại gì của người dùng trước trên máy này. */
+function hydrate(prev, account, settings) {
+  const lib = settings.library || {};
+  const sameAccount = prev.user?.id === account.user_id && !prev.user?.isGuest;
+  return {
+    ...DEFAULT_STATE,
+    knownMoviesMap: prev.knownMoviesMap,
+    interactions: sameAccount ? prev.interactions : [],
+    chatHistory: sameAccount ? prev.chatHistory : [],
+    previousTop10Ids: sameAccount ? prev.previousTop10Ids : [],
+    user: {
+      id: account.user_id,
+      username: account.username,
+      name: account.full_name || account.username,
+      email: account.email,
+      birthYear: settings.birth_year,
+      allowAdult: Boolean(settings.birth_year) && new Date().getFullYear() - settings.birth_year >= 18,
+      consentTelemetry: Boolean(settings.history_consent),
+      onboardingCompleted: Boolean(settings.onboarding_completed),
+      isGuest: false,
+    },
+    ratings: lib.ratings || {},
+    impliedRatingIds: lib.implied_rating_ids || [],
+    favorites: lib.favorites || [],
+    dislikedIds: lib.disliked_ids || [],
+    preferredGenres: lib.preferred_genres || [],
+  };
 }
 
 const addId = (ids, id) => (ids.includes(id) ? ids : [...ids, id]);
@@ -73,6 +135,16 @@ export function UserSessionProvider({ children }) {
     };
   }, []);
 
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+  const lastSyncedRef = useRef(undefined); // undefined = chưa tải cài đặt từ máy chủ
+  const impressionRef = useRef(null); // { id, movieIds } của Top 10 đang hiện
+  // Tăng sau mỗi lần máy chủ ghi xong hành vi, để trang Hồ sơ tải lại
+  const [profileVersion, setProfileVersion] = useState(0);
+  const isAccount = Boolean(state.user && !state.user.isGuest);
+
   const showToast = useCallback((message, type = "success") => {
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     setToasts((prev) => [...prev.slice(-2), { id, message, type }]);
@@ -82,6 +154,100 @@ export function UserSessionProvider({ children }) {
   }, []);
 
   const historyOn = historyAllowed(state);
+
+  // Mở lại trang khi còn token: lấy dữ liệu mới nhất của tài khoản
+  useEffect(() => {
+    if (!getToken()) return;
+    (async () => {
+      try {
+        const account = await api.fetchMe();
+        const current = stateRef.current;
+        const unsynced =
+          localStorage.getItem(UNSYNCED_KEY) === "1" && current.user?.id === account.user_id;
+        const settings = unsynced
+          ? await api.saveSettings(toSettings(current))
+          : await api.fetchSettings();
+        localStorage.removeItem(UNSYNCED_KEY);
+        lastSyncedRef.current = JSON.stringify(settings);
+        setState((p) => hydrate(p, account, settings));
+      } catch {
+        // 401 đã báo qua UNAUTHORIZED_EVENT; mất kết nối thì dùng tạm dữ liệu trên máy
+      }
+    })();
+  }, []);
+
+  // Đồng bộ lựa chọn lên máy chủ sau mỗi thay đổi
+  useEffect(() => {
+    if (!isAccount || lastSyncedRef.current === undefined || !getToken()) return undefined;
+    const settings = toSettings(state);
+    const key = JSON.stringify(settings);
+    if (key === lastSyncedRef.current) return undefined;
+    localStorage.setItem(UNSYNCED_KEY, "1");
+    const push = (options) =>
+      api
+        .saveSettings(settings, options)
+        .then(() => {
+          lastSyncedRef.current = key;
+          localStorage.removeItem(UNSYNCED_KEY);
+        })
+        .catch(() => {});
+    const timer = setTimeout(push, 250);
+    const onHide = () => push({ keepalive: true });
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("pagehide", onHide);
+    };
+  }, [state, isAccount]);
+
+  // Gửi hành vi vào bảng `interactions` (Trụ cột 3), chỉ khi có tài khoản và đã đồng ý
+  const track = useCallback((movieId, action, sourceContext, extra = {}) => {
+    const s = stateRef.current;
+    if (!s.user || s.user.isGuest || !historyAllowed(s)) return;
+    const shown = impressionRef.current;
+    const fromTop10 = sourceContext === "top10_home" && shown?.movieIds.has(Number(movieId));
+    const { context, ...fields } = extra;
+    api
+      .sendFeedback({
+        movie_id: Number(movieId),
+        action,
+        impression_id: fromTop10 ? shown.id : null,
+        context: { surface: sourceContext, ...context },
+        ...fields,
+      })
+      .then(() => setProfileVersion((v) => v + 1))
+      .catch(() => {});
+  }, []);
+
+  /** Ghi danh sách Top 10 vừa hiện (impression), mỗi danh sách một lần. */
+  const trackTop10 = useCallback(async (items, modelVersion) => {
+    const s = stateRef.current;
+    const key = items.map((m) => m.movie_id).join(",");
+    if (!key || !s.user || s.user.isGuest || !historyAllowed(s)) return;
+    if (impressionRef.current?.key === key) return;
+    impressionRef.current = { key, movieIds: new Set() };
+    try {
+      const res = await api.sendImpression({
+        surface: "home",
+        model_version: modelVersion || null,
+        policy: "8_exploit_2_explore",
+        items: items.map((m, i) => ({
+          movie_id: m.movie_id,
+          position: i + 1,
+          score: m.score ?? null,
+          is_exploration: Boolean(m.is_exploration),
+          reason: (m.reason || "").slice(0, 200) || null,
+        })),
+      });
+      impressionRef.current = {
+        key,
+        id: res.impression_id,
+        movieIds: new Set(items.map((m) => m.movie_id)),
+      };
+    } catch {
+      impressionRef.current = null;
+    }
+  }, []);
 
   const setHistoryConsent = useCallback(
     (allowed) => {
@@ -122,135 +288,62 @@ export function UserSessionProvider({ children }) {
     });
   }, []);
 
-  const catalogMovies = useMemo(() => {
-    const deletedSet = new Set(state.deletedMovieIds || []);
-    const editedMap = state.editedMoviesMap || {};
-    const customList = (state.customMovies || [])
-      .filter((m) => !deletedSet.has(Number(m.movie_id)))
-      .map((m) => ({ ...m, ...(editedMap[m.movie_id] || {}) }));
-    const baseList = FEATURED_MOVIES
-      .filter((m) => !deletedSet.has(Number(m.movie_id)))
-      .map((m) => ({ ...m, ...(editedMap[m.movie_id] || {}) }));
-    return [...customList, ...baseList];
-  }, [state.customMovies, state.editedMoviesMap, state.deletedMovieIds]);
+  // Tài khoản mở trên máy khác: lấy thông tin những phim đã lưu mà máy này chưa có
+  useEffect(() => {
+    const ids = [...new Set([...Object.keys(state.ratings).map(Number), ...state.favorites, ...state.dislikedIds])];
+    const missing = ids.filter((id) => !FEATURED_MOVIE_MAP[id] && !state.knownMoviesMap[id]).slice(0, 200);
+    if (!missing.length) return;
+    api
+      .fetchMovies(missing)
+      .then((items) => rememberMovies(items.map(enrichMovieRecord)))
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.ratings, state.favorites, state.dislikedIds, rememberMovies]);
 
   const getMovieById = useCallback(
-    (movieId) => {
-      const mid = Number(movieId);
-      if ((state.deletedMovieIds || []).includes(mid)) return null;
-      const custom = (state.customMovies || []).find((m) => Number(m.movie_id) === mid);
-      const base = custom || FEATURED_MOVIE_MAP[mid] || state.knownMoviesMap[mid] || null;
-      if (!base) return null;
-      const edits = (state.editedMoviesMap || {})[mid];
-      return edits ? { ...base, ...edits } : base;
-    },
-    [state.customMovies, state.editedMoviesMap, state.deletedMovieIds, state.knownMoviesMap]
+    (movieId) => FEATURED_MOVIE_MAP[Number(movieId)] || state.knownMoviesMap[Number(movieId)] || null,
+    [state.knownMoviesMap]
   );
 
-  const addAdminMovie = useCallback(
-    (movieData) => {
-      const nextId = Math.floor(200000 + Math.random() * 790000);
-      const trailerId = (movieData.trailerId || "").trim();
-      const newMovie = {
-        movie_id: nextId,
-        tmdb_id: nextId,
-        title: (movieData.title || "Phim mới").trim(),
-        year: Number(movieData.year) || new Date().getFullYear(),
-        genres: Array.isArray(movieData.genres) && movieData.genres.length > 0 ? movieData.genres : ["Drama"],
-        runtime: Number(movieData.runtime) || 110,
-        rating: Number(movieData.rating) || 4.2,
-        director: (movieData.director || "Đang cập nhật").trim(),
-        cast: typeof movieData.cast === "string"
-          ? movieData.cast.split(",").map((s) => s.trim()).filter(Boolean)
-          : (movieData.cast || []),
-        overview: (movieData.overview || "Phim mới được thêm từ Cổng Quản trị CineMatch.").trim(),
-        trailerId,
-        backdropUrl: trailerId ? `https://i.ytimg.com/vi/${trailerId}/hqdefault.jpg` : null,
-        thumbnailUrl: trailerId ? `https://i.ytimg.com/vi/${trailerId}/mqdefault.jpg` : null,
-        gradient: "linear-gradient(135deg, #1a1a1a 0%, #450a0a 55%, #111827 100%)",
-        adult: Boolean(movieData.adult),
-        isCustomAdmin: true,
-        tfidfIndexed: true,
-        createdAt: new Date().toISOString(),
+  /** Đăng ký; lựa chọn khách đã chọn trước đó được chuyển sang tài khoản mới. */
+  const signUp = useCallback(
+    async ({ username, password, name, email, birthYear, historyConsent }) => {
+      const { access_token: token, user: account } = await api.register({ username, password, name, email });
+      const prev = stateRef.current;
+      const settings = {
+        birth_year: Number(birthYear),
+        history_consent: Boolean(historyConsent),
+        // Khách đã chọn đủ phim trước khi đăng ký thì không hỏi lại
+        onboarding_completed: Object.keys(prev.ratings).length >= 3,
+        library: toLibrary(prev),
       };
-      setState((prev) => ({
-        ...prev,
-        customMovies: [newMovie, ...(prev.customMovies || [])],
-        knownMoviesMap: { ...prev.knownMoviesMap, [nextId]: newMovie },
-      }));
-      showToast(`Đã thêm phim «${newMovie.title}» & cập nhật vector TF-IDF tức thời.`);
-      return newMovie;
-    },
-    [showToast]
-  );
-
-  const updateAdminMovie = useCallback(
-    (movieId, patch) => {
-      const mid = Number(movieId);
-      const cleanPatch = { ...patch };
-      if (typeof cleanPatch.trailerId === "string") {
-        const tid = cleanPatch.trailerId.trim();
-        cleanPatch.trailerId = tid;
-        if (tid) {
-          cleanPatch.backdropUrl = `https://i.ytimg.com/vi/${tid}/hqdefault.jpg`;
-          cleanPatch.thumbnailUrl = `https://i.ytimg.com/vi/${tid}/mqdefault.jpg`;
-        }
+      setToken(token);
+      try {
+        await api.saveSettings(settings, { token });
+        lastSyncedRef.current = JSON.stringify(settings);
+      } catch {
+        lastSyncedRef.current = null; // lần đồng bộ kế tiếp sẽ gửi lại
       }
-      if (typeof cleanPatch.cast === "string") {
-        cleanPatch.cast = cleanPatch.cast.split(",").map((s) => s.trim()).filter(Boolean);
+      setState((p) => hydrate(p, account, settings));
+      showToast(`Chào mừng ${account.full_name || account.username} đến với CineMatch!`);
+    },
+    [showToast]
+  );
+
+  const signIn = useCallback(
+    async ({ username, password }) => {
+      const { access_token: token, user: account } = await api.login(username, password);
+      setToken(token);
+      let settings;
+      try {
+        settings = await api.fetchSettings();
+      } catch (err) {
+        setToken(null);
+        throw err;
       }
-      setState((prev) => ({
-        ...prev,
-        editedMoviesMap: {
-          ...(prev.editedMoviesMap || {}),
-          [mid]: { ...((prev.editedMoviesMap || {})[mid] || {}), ...cleanPatch },
-        },
-      }));
-      showToast(`Đã lưu chỉnh sửa phim #${mid}.`);
-    },
-    [showToast]
-  );
-
-  const deleteAdminMovie = useCallback(
-    (movieId, title = "") => {
-      const mid = Number(movieId);
-      setState((prev) => ({
-        ...prev,
-        customMovies: (prev.customMovies || []).filter((m) => Number(m.movie_id) !== mid),
-        deletedMovieIds: Array.from(new Set([...(prev.deletedMovieIds || []), mid])),
-      }));
-      showToast(`Đã gỡ phim ${title ? `«${title}»` : `#${mid}`} khỏi danh mục.`);
-    },
-    [showToast]
-  );
-
-  const resetAdminCatalog = useCallback(() => {
-    setState((prev) => ({
-      ...prev,
-      customMovies: [],
-      editedMoviesMap: {},
-      deletedMovieIds: [],
-    }));
-    showToast("Đã khôi phục danh mục phim mặc định.");
-  }, [showToast]);
-
-  const registerOrLogin = useCallback(
-    ({ name, email, birthYear, consentTelemetry }) => {
-      const yearNum = Number(birthYear) || 2003;
-      const allowAdult = new Date().getFullYear() - yearNum >= 18;
-      setState((prev) => ({
-        ...prev,
-        user: {
-          id: prev.user?.id || Math.floor(10000 + Math.random() * 90000),
-          name: name.trim() || "Khán giả CineMatch",
-          email: email.trim(),
-          birthYear: yearNum,
-          allowAdult,
-          consentTelemetry: Boolean(consentTelemetry),
-          onboardingCompleted: prev.user?.email === email.trim() ? prev.user.onboardingCompleted : false,
-        },
-      }));
-      showToast(`Chào mừng ${name.trim() || "bạn"} đến với CineMatch!`);
+      lastSyncedRef.current = JSON.stringify(settings);
+      setState((p) => hydrate(p, account, settings));
+      showToast(`Chào ${account.full_name || account.username}, mừng bạn quay lại.`);
     },
     [showToast]
   );
@@ -278,14 +371,7 @@ export function UserSessionProvider({ children }) {
         return {
           ...prev,
           user: {
-            ...(prev.user || {
-              id: Math.floor(10000 + Math.random() * 90000),
-              name: "Khán giả mới",
-              email: "guest@cinematch.local",
-              birthYear: 2003,
-              allowAdult: true,
-              consentTelemetry: false, // chưa được hỏi thì coi như chưa đồng ý
-            }),
+            ...(prev.user || GUEST),
             onboardingCompleted: true,
           },
           preferredGenres: Array.from(new Set([...(prev.preferredGenres || []), ...selectedGenres])),
@@ -294,23 +380,17 @@ export function UserSessionProvider({ children }) {
           interactions: withEvents(prev, newEvents),
         };
       });
-      showToast("Đã khởi tạo hồ sơ sở thích! Top 10 dành riêng cho bạn đã sẵn sàng.");
+      for (const m of selectedMovies) track(m.movie_id, "rating", "onboarding", { rating: 5 });
+      showToast("Đã xong. Top 10 của bạn đã sẵn sàng.");
     },
-    [showToast]
+    [showToast, track]
   );
 
   const skipOnboarding = useCallback(() => {
     setState((prev) => ({
       ...prev,
       user: {
-        ...(prev.user || {
-          id: Math.floor(10000 + Math.random() * 90000),
-          name: "Khán giả mới",
-          email: "guest@cinematch.local",
-          birthYear: 2003,
-          allowAdult: true,
-          consentTelemetry: false, // chưa được hỏi thì coi như chưa đồng ý
-        }),
+        ...(prev.user || GUEST),
         onboardingCompleted: true,
       },
     }));
@@ -343,18 +423,18 @@ export function UserSessionProvider({ children }) {
           },
         ]),
       }));
-      showToast(`Đã cập nhật sở thích của bạn (chấm ${val}★ cho «${movie.title}»).`);
+      track(mid, "rating", sourceContext, { rating: val });
+      showToast(`Bạn chấm ${val} sao cho «${displayTitle(movie.title)}».`);
     },
-    [showToast]
+    [showToast, track]
   );
 
   const toggleFavorite = useCallback(
     (movie, sourceContext = "home") => {
       const mid = Number(movie.movie_id);
-      let added = false;
+      const added = !stateRef.current.favorites.includes(mid);
       setState((prev) => {
-        const exists = prev.favorites.includes(mid);
-        added = !exists;
+        const exists = !added;
         const nextFavs = exists
           ? prev.favorites.filter((x) => x !== mid)
           : [...prev.favorites, mid];
@@ -363,6 +443,10 @@ export function UserSessionProvider({ children }) {
         if (added && !nextRatings[mid]) {
           nextRatings[mid] = 4.5; // Tín hiệu Yêu thích (+0.6) -> phản ánh vào /api/recommend ngay
           implied = addId(implied, mid);
+        } else if (!added && implied.includes(mid)) {
+          // Bỏ khỏi danh sách thì bỏ luôn điểm hệ thống tự suy ra từ việc thêm
+          delete nextRatings[mid];
+          implied = implied.filter((id) => id !== mid);
         }
         return {
           ...prev,
@@ -387,13 +471,13 @@ export function UserSessionProvider({ children }) {
             : prev.interactions,
         };
       });
+      if (added) track(mid, "add_to_list", sourceContext);
+      const title = displayTitle(movie.title);
       showToast(
-        added
-          ? `Đã cập nhật sở thích của bạn (thêm «${movie.title}» vào Yêu thích).`
-          : `Đã bỏ «${movie.title}» khỏi Yêu thích.`
+        added ? `Đã thêm «${title}» vào Danh sách của tôi.` : `Đã bỏ «${title}» khỏi Danh sách của tôi.`
       );
     },
-    [showToast]
+    [showToast, track]
   );
 
   const dismissMovie = useCallback(
@@ -418,9 +502,10 @@ export function UserSessionProvider({ children }) {
           },
         ]),
       }));
-      showToast(`Đã cập nhật sở thích của bạn – ẩn «${movie.title}» khỏi các đề xuất sau.`);
+      track(mid, "not_interested", sourceContext);
+      showToast(`Đã ẩn «${displayTitle(movie.title)}» khỏi đề xuất.`);
     },
-    [showToast]
+    [showToast, track]
   );
 
   const recordTrailerComplete = useCallback(
@@ -446,9 +531,10 @@ export function UserSessionProvider({ children }) {
           },
         ]),
       }));
-      showToast(`Đã ghi lại bạn xem hết trailer «${movie.title}».`);
+      track(mid, "complete", "movie_detail", { context: { media: "trailer" } });
+      showToast(`Đã ghi lại bạn xem hết trailer «${displayTitle(movie.title)}».`);
     },
-    [showToast, historyOn]
+    [showToast, historyOn, track]
   );
 
   const recordDetailDwell = useCallback((movie, seconds) => {
@@ -471,7 +557,8 @@ export function UserSessionProvider({ children }) {
         },
       ]),
     }));
-  }, []);
+    track(mid, "detail_view", "movie_detail", { context: { seconds } });
+  }, [track]);
 
   const recordChatTurn = useCallback((turn) => {
     const intentGenres = turn.intent?.genres || [];
@@ -492,11 +579,19 @@ export function UserSessionProvider({ children }) {
         },
       ]),
     }));
+    setProfileVersion((v) => v + 1);
   }, []);
 
   const rateChatTurn = useCallback(
     (turnId, feedback) => {
       const weight = feedback === "helpful" ? 0.3 : -0.3;
+      // Áp cho mọi phim trong câu trả lời (Kế hoạch bảng 5.1): click = +0.3, skip = −0.3 phía máy chủ
+      const turn = stateRef.current.chatHistory.find((t) => t.id === turnId);
+      for (const m of turn?.movies || []) {
+        track(m.movie_id, feedback === "helpful" ? "click" : "skip", "chat_feedback", {
+          context: { query: turn.query.slice(0, 200), feedback },
+        });
+      }
       setState((prev) => {
         const target = prev.chatHistory.find((t) => t.id === turnId);
         if (!target) return prev;
@@ -545,7 +640,7 @@ export function UserSessionProvider({ children }) {
           : "Đã ghi nhận câu trả lời chưa hợp ý bạn."
       );
     },
-    [showToast, historyOn]
+    [showToast, historyOn, track]
   );
 
   const updatePreviousTop10 = useCallback((movieIds) => {
@@ -557,18 +652,52 @@ export function UserSessionProvider({ children }) {
     });
   }, []);
 
-  const clearHistory = useCallback(() => {
+  const clearHistory = useCallback(async () => {
+    const { user } = stateRef.current;
+    if (user && !user.isGuest) {
+      try {
+        await api.deleteServerHistory();
+      } catch (err) {
+        showToast(`Chưa xoá được lịch sử. ${err.message}`, "error");
+        return;
+      }
+    }
+    impressionRef.current = null;
     setState((prev) => ({
       ...DEFAULT_STATE,
       user: prev.user ? { ...prev.user, onboardingCompleted: true } : null,
     }));
-    showToast("Đã xoá toàn bộ lịch sử xem, đánh giá và phản hồi Chat AI.");
+    setProfileVersion((v) => v + 1);
+    showToast("Đã xoá toàn bộ lịch sử và lựa chọn phim của bạn.");
   }, [showToast]);
 
-  const logout = useCallback(() => {
-    setState(DEFAULT_STATE);
-    showToast("Đã đăng xuất khỏi tài khoản hiện tại.");
-  }, [showToast]);
+  /** Xoá phiên trên máy này; dữ liệu tài khoản vẫn ở máy chủ cho lần đăng nhập sau. */
+  const endSession = useCallback(() => {
+    setToken(null);
+    localStorage.removeItem(UNSYNCED_KEY);
+    lastSyncedRef.current = undefined;
+    impressionRef.current = null;
+    setState((prev) => ({ ...DEFAULT_STATE, knownMoviesMap: prev.knownMoviesMap }));
+  }, []);
+
+  const logout = useCallback(async () => {
+    const s = stateRef.current;
+    if (s.user && !s.user.isGuest && localStorage.getItem(UNSYNCED_KEY) === "1") {
+      await api.saveSettings(toSettings(s)).catch(() => {});
+    }
+    endSession();
+    showToast("Đã đăng xuất.");
+  }, [endSession, showToast]);
+
+  useEffect(() => {
+    const onUnauthorized = () => {
+      if (!getToken()) return; // nhiều lời gọi cùng báo 401 thì chỉ xử lý một lần
+      endSession();
+      showToast("Phiên đăng nhập đã hết hạn. Bạn đăng nhập lại nhé.", "error");
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, [endSession, showToast]);
 
   // Tính hồ sơ sở thích thể loại & Top 5 phim ảnh hưởng nhất (Mục 5.4 - Trang Hồ sơ sở thích B9)
   const profileAnalytics = useMemo(() => {
@@ -639,7 +768,6 @@ export function UserSessionProvider({ children }) {
 
   const value = {
     ...state,
-    catalogMovies,
     backendStatus,
     toasts,
     profileAnalytics,
@@ -649,11 +777,11 @@ export function UserSessionProvider({ children }) {
     showToast,
     rememberMovies,
     getMovieById,
-    addAdminMovie,
-    updateAdminMovie,
-    deleteAdminMovie,
-    resetAdminCatalog,
-    registerOrLogin,
+    signUp,
+    signIn,
+    isAccount,
+    profileVersion,
+    trackTop10,
     completeOnboarding,
     skipOnboarding,
     rateMovie,

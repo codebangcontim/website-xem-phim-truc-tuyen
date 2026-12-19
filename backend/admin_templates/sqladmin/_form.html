@@ -1,0 +1,110 @@
+{# Form thêm / sửa dùng chung. Phim: ô hay dùng để trước, thông tin kỹ thuật gom vào mục thu gọn. #}
+{% macro field_box(form, name, label=None, hint=None, wide=False, opts={}) %}
+{% if form[name] is defined %}
+{% set f = form[name] %}
+<div class="fm-field{{ ' fm-wide' if wide }}">
+  {% if f.type == 'BooleanField' %}
+  <label class="fm-switch form-switch">{{ f(class_="form-check-input") }}<span>{{ label or f.label.text }}</span></label>
+  {% else %}
+  <label for="{{ f.id }}">{{ label or f.label.text }}{% if f.flags.required %} <span class="fm-req" title="Bắt buộc">*</span>{% endif %}</label>
+  {{ f(class_=("form-select" if f.type == 'SelectField' else "form-control") ~ (" is-invalid" if f.errors else ""), **opts) }}
+  {% endif %}
+  {% for error in f.errors %}<div class="fm-err">{{ vi_text(error) }}</div>{% endfor %}
+  {% if hint %}<small>{{ hint }}</small>{% endif %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro admin_form(form, identity, genre_options, poster_base, is_new=False) %}
+<style>
+  .fm-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 18px 16px; max-width: 900px; }
+  .fm-field { grid-column: span 2; }
+  .fm-wide { grid-column: 1 / -1; }
+  .fm-switch { display: inline-flex; align-items: center; gap: 10px; padding: 0 !important; cursor: pointer; }
+  .fm-switch .form-switch { padding: 0 !important; }  /* khung do SQLAdmin bọc sẵn quanh công tắc */
+  .fm-switch .form-check-input { margin: 0 !important; float: none; }
+  .fm-field > label:not(.fm-switch) { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 500; }
+  .fm-field small { display: block; margin-top: 5px; color: #b3b3b3; font-size: 13px; }
+  .fm-req { color: #ff7a80; }
+  .fm-err { margin-top: 5px; color: #ff7a80; font-size: 14px; }
+  .fm-genres { display: flex; flex-wrap: wrap; gap: 8px; border: 0; margin: 0; padding: 0; }
+  .fm-genres label { cursor: pointer; }
+  .fm-genres input { position: absolute; opacity: 0; }
+  .fm-genres span { display: inline-flex; align-items: center; min-height: 38px; padding: 0 14px; border-radius: 99px; border: 1px solid rgba(255,255,255,.28); }
+  .fm-genres input:checked + span { background: #fff; border-color: #fff; color: #000; font-weight: 600; }
+  .fm-genres input:focus-visible + span { outline: 2px solid #e50914; outline-offset: 2px; }
+  .fm-poster { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .fm-poster img, .fm-poster .noimg { width: 92px; height: 138px; border-radius: 4px; object-fit: cover; background: #2a2a2a; }
+  .fm-more { max-width: 900px; margin-top: 24px; border-top: 1px solid rgba(255,255,255,.14); }
+  .fm-more summary { padding: 14px 0; cursor: pointer; font-weight: 500; }
+  .fm-more .fm-grid { padding-bottom: 10px; }
+  .fm-acts { display: flex; flex-wrap: wrap; gap: 10px; max-width: 900px; margin-top: 24px; padding-top: 18px; border-top: 1px solid rgba(255,255,255,.14); }
+  @media (max-width: 720px) { .fm-field { grid-column: 1 / -1; } }
+</style>
+{% if identity == 'movie' %}
+<div class="fm-grid">
+  {{ field_box(form, 'title', 'Tên phim', 'Ghi kèm năm, ví dụ: Mai (2024)', wide=True) }}
+  {{ field_box(form, 'year', 'Năm', opts={'inputmode': 'numeric'}) }}
+  {{ field_box(form, 'runtime', 'Thời lượng (phút)', opts={'inputmode': 'numeric'}) }}
+  {{ field_box(form, 'director', 'Đạo diễn') }}
+  <div class="fm-field fm-wide">
+    <label>Thể loại</label>
+    <div class="fm-genres" role="group" aria-label="Thể loại">
+      {% for value, label in genre_options %}
+      <label><input type="checkbox" value="{{ value }}" data-genre><span>{{ label }}</span></label>
+      {% endfor %}
+    </div>
+    {{ form.genres(class_="d-none", type="text", tabindex="-1", **{"aria-hidden": "true"}) }}
+  </div>
+  {{ field_box(form, 'overview', 'Tóm tắt', 'Hiện ở trang phim và dùng để tìm phim tương tự.', wide=True, opts={'rows': 4}) }}
+  {{ field_box(form, 'cast', 'Diễn viên', 'Cách nhau bằng dấu phẩy.', wide=True, opts={'rows': 2}) }}
+  <div class="fm-field fm-wide fm-poster">
+    <div id="poster-view" data-base="{{ poster_base }}"><div class="noimg"></div></div>
+    {{ field_box(form, 'poster_path', 'Poster', 'Dán link ảnh (https://...) hoặc đường dẫn TMDB dạng /abc.jpg.', wide=True) }}
+  </div>
+  {{ field_box(form, 'adult', 'Phim dành cho người từ 18 tuổi', wide=True) }}
+</div>
+<details class="fm-more">
+  <summary>Thông tin kỹ thuật: mã phim, từ khoá, điểm TMDB</summary>
+  <div class="fm-grid">
+    {% for name in ('movie_id', 'tmdb_id', 'imdb_id', 'vote_average', 'vote_count', 'popularity') %}{{ field_box(form, name) }}{% endfor %}
+    {% for name in ('keywords', 'tags_text', 'genres_all', 'tmdb_genres', 'tmdb_matched') %}{{ field_box(form, name, wide=True) }}{% endfor %}
+  </div>
+</details>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  var hidden = document.querySelector('form [name="genres"]');
+  var boxes = Array.from(document.querySelectorAll("[data-genre]"));
+  var known = boxes.map(function (b) { return b.value; });
+  function parts() { return hidden.value.split("|").map(function (g) { return g.trim(); }).filter(Boolean); }
+  var now = parts();
+  boxes.forEach(function (b) {
+    b.checked = now.indexOf(b.value) !== -1;
+    b.addEventListener("change", function () {
+      // Giữ lại thể loại lạ (không có trong danh sách chọn) để không làm mất dữ liệu
+      var other = parts().filter(function (g) { return known.indexOf(g) === -1; });
+      hidden.value = boxes.filter(function (x) { return x.checked; }).map(function (x) { return x.value; }).concat(other).join("|");
+    });
+  });
+  var input = document.querySelector('form [name="poster_path"]'), view = document.getElementById("poster-view");
+  function showPoster() {
+    var v = input.value.trim(), src = v.startsWith("https://") ? v : v.startsWith("/") ? view.dataset.base + v : "";
+    view.replaceChildren(Object.assign(document.createElement(src ? "img" : "div"), src ? { src: src, alt: "Xem trước poster" } : { className: "noimg" }));
+  }
+  if (input) { input.addEventListener("input", showPoster); showPoster(); }
+  // Có lỗi ở phần kỹ thuật thì tự mở ra
+  var more = document.querySelector(".fm-more");
+  if (more && more.querySelector(".fm-err")) more.open = true;
+});
+</script>
+{% else %}
+<div class="fm-grid">
+  {{ field_box(form, 'username', 'Tên đăng nhập') }}
+  {{ field_box(form, 'full_name', 'Họ và tên') }}
+  {{ field_box(form, 'email', 'Email') }}
+  {{ field_box(form, 'password', 'Mật khẩu' if is_new else 'Mật khẩu mới', 'Bỏ trống thì tài khoản chưa đăng nhập được.' if is_new else 'Để trống nếu không đổi mật khẩu.', opts={'autocomplete': 'new-password'}) }}
+  {{ field_box(form, 'role', 'Vai trò', 'Quản trị viên vào được khu này.') }}
+  {{ field_box(form, 'is_active', 'Cho phép đăng nhập', 'Tắt để khoá tài khoản.', wide=True) }}
+</div>
+{% endif %}
+{% endmacro %}

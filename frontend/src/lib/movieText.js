@@ -2,9 +2,9 @@
  * Chuỗi hiển thị thân thiện cho người xem (không dùng thuật ngữ kỹ thuật).
  */
 
-/** "Matrix, The (1999)" -> "The Matrix" */
+/** "Matrix, The (1999)" -> "The Matrix"; "Independence Day (a.k.a. ID4) (1996)" -> "Independence Day" */
 export function displayTitle(raw) {
-  let t = String(raw || "").replace(/\s*\(\d{4}\)\s*$/, "").trim();
+  let t = String(raw || "").replace(/\s+\(.*$/, "").trim();
   const m = t.match(/^(.*), (The|A|An)$/);
   if (m) t = `${m[2]} ${m[1]}`;
   return t;
@@ -63,4 +63,44 @@ export function describeInteraction(ev) {
     default:
       return { kind: "other", text: ev.outcome || "Tương tác", short: ev.outcome || "" };
   }
+}
+
+const SERVER_ACTIONS = {
+  rating: "danh_gia_sao",
+  add_to_list: "them_yeu_thich",
+  not_interested: "khong_quan_tam",
+  complete: "xem_het_trailer",
+  detail_view: "xem_chi_tiet_lau",
+  chat_query: "hoi_chat_ai",
+};
+
+/**
+ * Đổi `recent_interactions` của /me/profile sang dạng dùng chung với lịch sử trên máy.
+ * Đánh giá một câu trả lời chat ghi một dòng cho mỗi phim, nên gộp lại thành một hoạt động.
+ */
+export function fromServerEvents(rows = []) {
+  const events = [];
+  let lastChat = "";
+  for (const r of rows) {
+    const { surface = "", query = "", feedback } = r.context || {};
+    const isChatFeedback = surface === "chat_feedback";
+    const chatKey = isChatFeedback ? `${query}|${feedback}` : "";
+    if (isChatFeedback && chatKey === lastChat) continue;
+    lastChat = chatKey;
+    let action = SERVER_ACTIONS[r.action] || r.action;
+    if (isChatFeedback) action = feedback === "helpful" ? "chat_huu_ich" : "chat_khong_huu_ich";
+    if (r.action === "rating" && surface === "onboarding") action = "chon_phim_khoi_dong_nguoi";
+    const isChat = isChatFeedback || r.action === "chat_query";
+    events.push({
+      id: `sv_${r.interaction_id}`,
+      timestamp: r.occurred_at,
+      context: surface,
+      action,
+      movieId: isChat ? null : r.movie_id,
+      movieTitle: r.action === "chat_query" ? `Hỏi Chat: "${query}"` : isChat ? query : r.title,
+      outcome: r.rating ? `${r.rating} sao` : r.result || "",
+      signalWeight: r.signal_weight,
+    });
+  }
+  return events;
 }

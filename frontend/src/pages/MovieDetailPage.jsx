@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -9,8 +9,9 @@ import {
   Star,
   ThumbsDown,
 } from "lucide-react";
+import { fetchMovie, fetchSimilar } from "../api/accountApi";
 import { getSimilarMoviesLocal } from "../api/cinematchApi";
-import { GENRE_VI_MAP } from "../data/featuredCatalog";
+import { enrichMovieRecord, FEATURED_MOVIE_MAP, GENRE_VI_MAP } from "../data/featuredCatalog";
 import { useUserSession } from "../context/UserSessionContext";
 import MovieCard from "../components/MovieCard";
 import { displayTitle } from "../lib/movieText";
@@ -18,8 +19,6 @@ import "./MovieDetailPage.css";
 
 const DWELL_SECONDS = 30; // Kế hoạch v3.1, bảng 5.1: ở trang > 30 giây = quan tâm yếu (+0.2)
 
-/** Chỉ hiện đạo diễn / diễn viên khi kho có dữ liệu thật. */
-const known = (v) => (v && !String(v).startsWith("Đang cập nhật") ? v : null);
 
 export default function MovieDetailPage() {
   const { id } = useParams();
@@ -38,7 +37,21 @@ export default function MovieDetailPage() {
     recordDetailDwell,
   } = useUserSession();
 
-  const movie = getMovieById(Number(id));
+  // 40 phim nổi bật có sẵn tóm tắt tiếng Việt và trailer; phim khác lấy từ kho
+  const [remote, setRemote] = useState({ id: null, movie: null });
+  useEffect(() => {
+    if (FEATURED_MOVIE_MAP[id]) return undefined;
+    let active = true;
+    fetchMovie(id)
+      .then((m) => active && setRemote({ id, movie: enrichMovieRecord(m) }))
+      .catch(() => active && setRemote({ id, movie: null }));
+    return () => {
+      active = false;
+    };
+  }, [id]);
+  const local = getMovieById(Number(id));
+  const movie = FEATURED_MOVIE_MAP[id] ? local : (remote.id === id && remote.movie) || local;
+  const loading = !movie && remote.id !== id;
   const movieId = movie?.movie_id;
   const [hoverStar, setHoverStar] = useState(0);
   const [dwellSeconds, setDwellSeconds] = useState(0);
@@ -61,16 +74,35 @@ export default function MovieDetailPage() {
     }
   }, [dwellSeconds, movie, recordDetailDwell]);
 
-  const similarMovies = useMemo(() => {
-    if (!movie) return [];
-    const excluded = new Set(dislikedIds);
-    return getSimilarMoviesLocal(movie, 6)
-      .filter((m) => !excluded.has(m.movie_id))
-      .map((m) => ({
-        ...m,
-        reason: `Cùng thể loại với «${displayTitle(movie.title)}»`,
-      }));
-  }, [movie, dislikedIds]);
+  // Phim tương tự theo TF-IDF trên toàn kho, gồm cả phim admin vừa thêm
+  const [similar, setSimilar] = useState([]);
+  useEffect(() => {
+    if (!movieId) return undefined;
+    let active = true;
+    setSimilar([]);
+    fetchSimilar(movieId, 18)
+      .then((items) => items.map(enrichMovieRecord))
+      .catch(() => (movie ? getSimilarMoviesLocal(movie, 12) : []))
+      .then((items) => active && setSimilar(items));
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [movieId]);
+  const similarMovies = similar
+    .filter((m) => !dislikedIds.includes(m.movie_id))
+    .slice(0, 12)
+    .map((m) => ({ ...m, reason: `Nội dung gần với «${displayTitle(movie?.title)}»` }));
+
+  if (loading) {
+    return (
+      <div className="md">
+        <p className="md-sub" role="status">
+          Đang tải phim...
+        </p>
+      </div>
+    );
+  }
 
   if (!movie) {
     return (
@@ -92,8 +124,8 @@ export default function MovieDetailPage() {
   const isFav = favorites.includes(movie.movie_id);
 
   const title = displayTitle(movie.title);
-  const director = known(movie.director);
-  const cast = (movie.cast || []).filter(known).join(", ");
+  const director = movie.director;
+  const cast = (movie.cast || []).join(", ");
   const meta = [
     movie.year,
     movie.runtime ? `${Math.round(movie.runtime)} phút` : null,
@@ -133,7 +165,23 @@ export default function MovieDetailPage() {
         <div>
           <h1 className="md-title">{title}</h1>
           <p className="md-meta">{meta.join(" · ")}</p>
-          <p className="md-overview">{movie.overview}</p>
+          {movie.overview ? (
+            <p className="md-overview">{movie.overview}</p>
+          ) : (
+            movie.tmdb_id && (
+              <p className="md-overview">
+                Kho chưa có tóm tắt tiếng Việt.{" "}
+                <a
+                  href={`https://www.themoviedb.org/movie/${movie.tmdb_id}?language=vi`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="md-tmdb"
+                >
+                  Đọc trên TMDB
+                </a>
+              </p>
+            )
+          )}
 
           {(director || cast) && (
             <dl className="md-credits">
@@ -239,10 +287,9 @@ export default function MovieDetailPage() {
               <p>
                 Thời gian ở trang: {dwellSeconds} giây.{" "}
                 {dwellSeconds >= DWELL_SECONDS
-                  ? "Đã ghi tín hiệu quan tâm yếu (+0.2)."
-                  : `Đủ ${DWELL_SECONDS} giây sẽ ghi tín hiệu +0.2.`}{" "}
-                Trọng số khác: 4–5 sao +1.0, xem hết trailer hoặc thêm vào danh sách +0.6, 1–2 sao −0.5,
-                không quan tâm −1.0.
+                  ? "Đã ghi tín hiệu quan tâm yếu."
+                  : `Đủ ${DWELL_SECONDS} giây sẽ ghi tín hiệu quan tâm yếu.`}{" "}
+                Trọng số máy chủ đã ghi cho từng hành vi nằm ở cuối trang Hồ sơ sở thích.
               </p>
             </details>
           )}
@@ -256,7 +303,7 @@ export default function MovieDetailPage() {
           </h2>
           <div className="nf-grid">
             {similarMovies.map((m) => (
-              <MovieCard key={m.movie_id} movie={m} showReason sourceContext="similar_movies" inGrid />
+              <MovieCard key={m.movie_id} movie={m} sourceContext="similar_movies" inGrid />
             ))}
           </div>
         </section>

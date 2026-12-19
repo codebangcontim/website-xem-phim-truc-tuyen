@@ -1,5 +1,5 @@
 import React from "react";
-import { CheckCircle2 } from "lucide-react";
+import { AlertCircle, CheckCircle2 } from "lucide-react";
 import { useUserSession } from "../context/UserSessionContext";
 
 export default function ToastContainer() {
@@ -10,7 +10,11 @@ export default function ToastContainer() {
     <div className="nf-toast-wrap" role="status" aria-live="polite">
       {toasts.map((t) => (
         <div key={t.id} className="nf-toast">
-          <CheckCircle2 size={18} color="#46d369" />
+          {t.type === "error" ? (
+            <AlertCircle size={18} color="#ff7a80" aria-hidden="true" />
+          ) : (
+            <CheckCircle2 size={18} color="#46d369" aria-hidden="true" />
+          )}
           <span>{t.message}</span>
         </div>
       ))}

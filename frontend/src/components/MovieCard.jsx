@@ -2,6 +2,7 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { Check, Compass, Play, Plus, X } from "lucide-react";
 import { useUserSession } from "../context/UserSessionContext";
+import { displayTitle } from "../lib/movieText";
 import MovieThumb from "./MovieThumb";
 
 function movieMeta(movie) {
@@ -14,7 +15,6 @@ export default function MovieCard({
   movie,
   rank = null,
   isNew = false,
-  showReason = true,
   sourceContext = "home",
   inGrid = false,
 }) {
@@ -30,9 +30,8 @@ export default function MovieCard({
           to={`/movie/${movie.movie_id}`}
           className="nf-poster-link"
           aria-label={movie.title}
-          title={movie.title}
         >
-          <MovieThumb movie={movie} variant="poster" />
+          <MovieThumb movie={movie} />
         </Link>
 
         {(isNew || movie.is_exploration) && (
@@ -46,11 +45,12 @@ export default function MovieCard({
           </div>
         )}
 
-        {/* Chỉ hiện thông tin & nút thao tác khi di chuột (hover) hoặc focus vào poster */}
+        {/* Hiện khi rê chuột hoặc focus. Lớp này không nhận chuột (trừ các nút) để bấm đâu trên
+            thẻ cũng mở được phim */}
         <div className="nf-poster-overlay">
-          <Link to={`/movie/${movie.movie_id}`} className="nf-overlay-title" title={movie.title}>
-            {movie.title}
-          </Link>
+          <span className="nf-overlay-title" aria-hidden="true">
+            {displayTitle(movie.title)}
+          </span>
 
           <div className="nf-overlay-meta">
             {meta && <span>{meta}</span>}
@@ -58,12 +58,6 @@ export default function MovieCard({
               <span style={{ color: "#e5a00d", fontWeight: 700 }}>• {userRating}★</span>
             )}
           </div>
-
-          {showReason && movie.reason && (
-            <div className={`nf-reason ${movie.is_exploration ? "explore" : ""}`}>
-              {movie.reason}
-            </div>
-          )}
 
           <div className="nf-card-actions">
             <Link

@@ -6,6 +6,7 @@ Phụ trách tích hợp Học máy (Trụ cột 2): Trần Lê Quang Hữu - MS
 from __future__ import annotations
 
 import time
+import zlib
 from typing import Any
 
 import numpy as np
@@ -24,6 +25,7 @@ from ml.build_ranking_data import (
 )
 from ml.collab import SVDRecommender
 from ml.config import DATA_DIR, EXPLORATION_SLOTS, MAX_CANDIDATES_PER_USER, RELEVANT_THRESHOLD
+from backend.services.catalog_service import poster_url
 from ml.explain import explain as build_shap_explanation
 from ml.exploration import select_with_exploration
 from ml.prepare_dev_data import prepare_parquet_datasets
@@ -71,6 +73,9 @@ class RecommendationInferenceService:
                 "genres": genres_list,
                 "runtime": float(getattr(row, "runtime", 105.0)) if pd.notna(getattr(row, "runtime", None)) else None,
                 "adult": bool(getattr(row, "adult", False)),
+                "poster_url": poster_url(getattr(row, "poster_path", None)),
+                # Bản đã chuẩn hoá cho TF-IDF: chỉ đưa vào yêu cầu gửi LLM, không hiện cho người xem
+                "overview_index": str(getattr(row, "overview", "") or ""),
             }
 
         assert self.ctx is not None
@@ -232,6 +237,7 @@ class RecommendationInferenceService:
                         title=self.movie_meta[m]["title"],
                         genres=self.movie_meta[m]["genres"],
                         runtime=self.movie_meta[m]["runtime"],
+                        poster_url=self.movie_meta[m]["poster_url"],
                         score=round(float(self.ctx.bayesian_rating.get(m, 3.5)), 4),
                         is_exploration=False,
                         reason=(
@@ -298,7 +304,8 @@ class RecommendationInferenceService:
                     good_catalog_pool=safe_good_pool,
                     k=req.top_k,
                     explore_slots=exp_slots,
-                    seed=abs(hash(str(user_key))) % (2**31 - 1),
+                    # crc32 thay cho hash(): hash chuỗi của Python đổi theo mỗi lần khởi động
+                    seed=zlib.crc32(str(user_key).encode("utf-8")),
                 )
             else:
                 selected_entries = [
@@ -331,6 +338,7 @@ class RecommendationInferenceService:
                         title=meta["title"],
                         genres=meta["genres"],
                         runtime=meta["runtime"],
+                        poster_url=meta["poster_url"],
                         score=round(float(rec_info["score"]), 4),
                         is_exploration=is_exp,
                         reason=reason,
@@ -363,6 +371,7 @@ class RecommendationInferenceService:
                     title=self.movie_meta[m]["title"],
                     genres=self.movie_meta[m]["genres"],
                     runtime=self.movie_meta[m]["runtime"],
+                    poster_url=self.movie_meta[m]["poster_url"],
                     score=round(float(self.ctx.bayesian_rating.get(m, 3.5)), 4),
                     is_exploration=False,
                     reason="Đề xuất từ danh sách phim nổi bật được yêu thích",

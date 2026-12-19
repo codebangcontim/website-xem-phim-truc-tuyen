@@ -55,6 +55,11 @@
   color: #e5e5e5;
 }
 
+.md-tmdb {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .md-credits {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
