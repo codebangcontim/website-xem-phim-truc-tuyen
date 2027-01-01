@@ -1,37 +1,328 @@
 {% extends "sqladmin/base.html" %}
-{% block head %}{% include "sqladmin/_theme.html" %}{% endblock %}
+{% from 'sqladmin/_macros.html' import display_menu %}
 {% block body %}
-{% set path = request.url.path %}
-<div class="ad-shell">
-  <aside class="ad-side">
-    <a class="ad-brand text-decoration-none" href="{{ url_for('admin:view-stats') }}"><b>CINEMATCH</b><span>Quản trị</span></a>
-    {# Menu này giống hệt menu của trang Hệ thống: frontend/src/layouts/AdminLayout.jsx #}
-    <nav class="ad-nav" aria-label="Menu quản trị">
-      {% for item in admin._menu.items if item.is_visible(request) and item.is_accessible(request) %}
-      <a href="{{ item.url(request) }}" {% if item.is_active(request) %}aria-current="page"{% endif %}><i class="{{ item.icon }}" aria-hidden="true"></i>{{ item.display_name }}</a>
-      {% endfor %}
-      <a href="{{ web_url }}/admin/system"><i class="fa-solid fa-microchip" aria-hidden="true"></i>Hệ thống AI</a>
-    </nav>
-    <div class="ad-foot">
-      <div class="ad-who">Đang đăng nhập: <b>{{ request.session.get("admin_user", "") }}</b></div>
-      <nav class="ad-nav" aria-label="Tài khoản">
-        <a href="{{ web_url }}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i>Về trang xem phim</a>
-        <a href="{{ url_for('admin:logout') }}"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>Đăng xuất</a>
+<style>
+  /* Ghim nút Đăng xuất xuống cuối thanh menu bên trái */
+  .wrapper { min-height: 100vh; }
+  .navbar-vertical { align-items: stretch; }
+  .navbar-vertical > .container-fluid {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 100%;
+  }
+  /* Nút thu gọn / mở rộng thanh menu bên trái (nằm riêng, không đẩy tên ứng dụng) */
+  .navbar-vertical > .container-fluid { position: relative; }
+  .navbar-vertical .sidebar-toggle-btn {
+    position: absolute;
+    top: 0.65rem;
+    right: 0.55rem;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    flex-shrink: 0;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 6px;
+    background: transparent;
+    color: #cfd8e3;
+    cursor: pointer;
+  }
+  .navbar-vertical .sidebar-toggle-btn:hover,
+  .navbar-vertical .sidebar-toggle-btn:focus-visible {
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    outline: none;
+  }
+  .wrapper .navbar-vertical { transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+  .wrapper .page-wrapper { transition: margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+  @media (max-width: 767.98px) {
+    .navbar-vertical .sidebar-toggle-btn { display: none; }
+  }
+  /* Trạng thái thu gọn: thanh menu chỉ còn biểu tượng, nội dung dãn rộng ra */
+  @media (min-width: 768px) {
+    .wrapper.sidebar-collapsed .navbar-vertical {
+      width: 4.5rem;
+      overflow-x: hidden;
+    }
+    .wrapper.sidebar-collapsed .page-wrapper { margin-left: 4.5rem !important; }
+    .wrapper.sidebar-collapsed .navbar-vertical .navbar-brand { display: none; }
+    .wrapper.sidebar-collapsed .sidebar-toggle-btn {
+      top: 0.7rem;
+      right: auto;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+    /* Chừa chỗ cho nút thu gọn để nó không đè lên mục menu đầu tiên */
+    .wrapper.sidebar-collapsed .navbar-vertical #navbar-menu { margin-top: 2.75rem; }
+    .wrapper.sidebar-collapsed .navbar-vertical .navbar-nav .nav-link {
+      justify-content: center;
+      padding: 0.55rem 0 !important;
+      margin: 0.15rem 0.4rem;
+    }
+    .wrapper.sidebar-collapsed .navbar-vertical .nav-link-title { display: none; }
+    .wrapper.sidebar-collapsed .navbar-vertical .nav-link-icon {
+      display: inline-block !important;
+      margin: 0 !important;
+      font-size: 1.05rem;
+    }
+    .wrapper.sidebar-collapsed .sidebar-bottom { margin: auto 0.4rem 1rem; }
+    .wrapper.sidebar-collapsed .sidebar-bottom .btn {
+      justify-content: center;
+      padding: 0.5rem 0 !important;
+    }
+    .wrapper.sidebar-collapsed .sidebar-bottom .btn span { display: none; }
+    .wrapper.sidebar-collapsed .sidebar-bottom .btn i { margin: 0 !important; }
+  }
+  /* Cụm nút cuối thanh menu (Về trang chủ + Đăng xuất) */
+  .navbar-vertical .sidebar-bottom {
+    margin: auto 0.5rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .navbar-vertical .home-btn {
+    background-color: transparent !important;
+    border-color: rgba(255, 255, 255, 0.28) !important;
+    color: #fff !important;
+    font-weight: 600;
+  }
+  .navbar-vertical .home-btn:hover,
+  .navbar-vertical .home-btn:focus {
+    background-color: rgba(255, 255, 255, 0.12) !important;
+    border-color: rgba(255, 255, 255, 0.5) !important;
+    color: #fff !important;
+  }
+  .navbar-vertical .logout-btn {
+    margin: 0 !important;
+    background-color: #d63939 !important;
+    border-color: #d63939 !important;
+    color: #fff !important;
+    font-weight: 600;
+  }
+  .navbar-vertical .logout-btn:hover,
+  .navbar-vertical .logout-btn:focus {
+    background-color: #b52d2d !important;
+    border-color: #b52d2d !important;
+    color: #fff !important;
+  }
+  /* Mục menu đang mở: nền đỏ, chữ trắng cho rõ */
+  .navbar-vertical .navbar-nav .nav-link {
+    border-radius: 6px;
+    padding: 0.5rem 0.75rem;
+    margin: 0.15rem 0.5rem;
+  }
+  .navbar-vertical .navbar-nav .nav-link.active {
+    background-color: #d63939 !important;
+    color: #fff !important;
+    font-weight: 600;
+  }
+  .navbar-vertical .navbar-nav .nav-link.active .nav-link-icon,
+  .navbar-vertical .navbar-nav .nav-link.active .nav-link-title {
+    color: #fff !important;
+  }
+  /* Tiêu đề trang và dòng mô tả: cẳng lề trái, không giãn chữ hay in hoa */
+  .page-header .row { width: 100%; }
+  .page-header .page-title {
+    margin: 0;
+    padding: 0;
+    display: block;
+    line-height: 1.3;
+  }
+  .page-header .page-pretitle {
+    margin: 0.2rem 0 0 0;
+    padding: 0;
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 0.85rem;
+    font-weight: 400;
+    line-height: 1.4;
+    color: #6c7a91;
+  }
+  /* Nút hiện/ẩn mật khẩu trong ô nhập mật khẩu */
+  .pwd-wrap { position: relative; }
+  .pwd-wrap .pwd-input { width: 100%; padding-right: 2.5rem; }
+  .pwd-wrap .pwd-toggle {
+    position: absolute; top: 50%; right: .3rem; transform: translateY(-50%);
+    width: 2rem; height: 2rem; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: 6px; background: transparent;
+    color: #6c7a91; cursor: pointer;
+  }
+  .pwd-wrap .pwd-toggle:hover,
+  .pwd-wrap .pwd-toggle:focus-visible { color: #2f6fc4; background: #eef3fb; outline: none; }
+</style>
+<div class="wrapper" id="adminWrapper">
+  <aside class="navbar navbar-expand-lg navbar-vertical navbar-expand-md navbar-dark" data-bs-theme="dark">
+    <div class="container-fluid">
+      <h1 class="navbar-brand navbar-brand-autodark">
+        <a href="{{ url_for('admin:index') }}">
+          {% if admin.logo_url %}
+          <img src="{{ admin.logo_url }}" width="{{ admin.logo_width }}" height="{{ admin.logo_height }}" alt="{{ admin.title }}" class="navbar-brand-logo" />
+          {% else %}
+          <h3>{{ admin.title }}</h3>
+          {% endif %}
+        </a>
+      </h1>
+      <button type="button" class="sidebar-toggle-btn" id="sidebarCollapseBtn"
+        aria-controls="navbar-menu" aria-expanded="true"
+        title="Thu gọn thanh menu" aria-label="Thu gọn thanh menu">
+        <i class="fa-solid fa-angles-left"></i>
+      </button>
+      <nav class="navbar navbar-expand-sm shadow-none" id="navbar-menu"
+        data-sqladmin-menu="{{ admin.base_url }}">
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarSupportedContent"
+          aria-controls="navbarSupportedContent" aria-expanded="false" aria-label="Toggle navigation">
+          <span class="navbar-toggler-icon"></span>
+        </button>
+        <div class="collapse navbar-collapse" id="navbarSupportedContent">
+          {{ display_menu(admin._menu, request) }}
+        </div>
       </nav>
+      <div class="sidebar-bottom">
+        <a href="{{ web_home_url }}" class="btn btn-icon home-btn px-2" title="Quay lại trang chủ web người dùng">
+          <i class="fa-solid fa-house me-2"></i>
+          <span>Về trang chủ</span>
+        </a>
+        {% if admin.authentication_backend %}
+        <a href="{{ request.url_for('admin:logout') }}" class="btn btn-secondary btn-icon logout-btn px-2">
+          <span class="me-2">{{ _("Logout") }}</span>
+          <i class="fa fa-sign-out"></i>
+        </a>
+        {% endif %}
+      </div>
     </div>
   </aside>
-  <main class="ad-main">
-    {% block content_header %}
-    <header class="ad-head">
-      <h1>{{ title }}</h1>
-      {% if subtitle %}<p>{{ subtitle }}</p>{% endif %}
+  <div class="page-wrapper">
+    {% block topbar %}
+    {% set show_switcher = i18n_config.language_switcher and i18n_config.language_switcher | length > 1 %}
+    {% if show_switcher %}
+    <header class="navbar navbar-expand-md d-print-none sticky-top shadow-sm" data-bs-theme="dark">
+      <div class="container-fluid">
+        {# Language switcher, aligned to the right. #}
+        <div class="navbar-nav flex-row ms-auto align-items-center gap-2" id="topbar-end">
+          <div class="nav-item dropdown">
+            <a href="#" class="btn btn-outline-light dropdown-toggle d-flex align-items-center px-3"
+              data-bs-toggle="dropdown" aria-expanded="false" title="{{ _('Language') }}">
+              <i class="fa fa-language me-2"></i>
+              <span>{{ get_locale_display_name(get_locale()) }}</span>
+            </a>
+            <div class="dropdown-menu dropdown-menu-end">
+              {% for code in i18n_config.language_switcher %}
+              <a class="dropdown-item {% if code == get_locale() %}active{% endif %}"
+                href="{{ request.url.include_query_params(lang=code) }}">
+                {{ get_locale_display_name(code) }}
+              </a>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+      </div>
     </header>
+    {% endif %}
     {% endblock %}
-    <div class="row row-cards">
-      {% block content %}{% endblock %}
+    <div class="container-fluid">
+      <div class="page-header d-print-none">
+        {% block content_header %}
+        <div class="row align-items-center">
+          <div class="col">
+            <h2 class="page-title">{{ title }}</h2>
+            <div class="page-pretitle">{{ subtitle }}</div>
+          </div>
+          <div class="col-auto ms-auto">
+            <a href="{{ request.url }}" class="btn btn-outline-secondary btn-sm reload-btn"
+              title="Tải lại trang" aria-label="Tải lại trang">
+              <i class="fa-solid fa-rotate-right"></i>
+            </a>
+          </div>
+        </div>
+        {% endblock %}
+      </div>
     </div>
-    {% block flash %}{% include 'sqladmin/flash.html' %}{% endblock %}
-    {% block secret_modal %}{% include 'sqladmin/secret_modal.html' %}{% endblock %}
-  </main>
+    <div class="page-body flex-grow-1">
+      <div class="container-fluid">
+        {% set admin_notice = request.session.pop('admin_notice', None) if request.session is defined else None %}
+        {% if admin_notice %}
+        <div class="alert alert-success alert-dismissible mb-3" role="alert">
+          <i class="fa-solid fa-circle-check me-1"></i>{{ admin_notice }}
+          <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Đóng"></button>
+        </div>
+        {% endif %}
+        <div class="row row-deck row-cards">
+          {% block content %} {% endblock %}
+          {% block flash %}
+          {% include 'sqladmin/flash.html' %}
+          {% endblock %}
+          {% block secret_modal %}
+          {% include 'sqladmin/secret_modal.html' %}
+          {% endblock %}
+        </div>
+      </div>
+    </div>
+  </div>
 </div>
+<script>
+(function () {
+  // Thu gọn / mở rộng thanh menu bên trái; nhớ lựa chọn trong trình duyệt
+  var KEY = "cinematch_admin_sidebar_collapsed";
+  var wrapper = document.getElementById("adminWrapper");
+  var btn = document.getElementById("sidebarCollapseBtn");
+  if (!wrapper || !btn) return;
+  function apply(collapsed) {
+    wrapper.classList.toggle("sidebar-collapsed", collapsed);
+    var label = collapsed ? "Mở rộng thanh menu" : "Thu gọn thanh menu";
+    btn.setAttribute("aria-expanded", String(!collapsed));
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.innerHTML = collapsed
+      ? '<i class="fa-solid fa-angles-right"></i>'
+      : '<i class="fa-solid fa-angles-left"></i>';
+  }
+  var saved = false;
+  try { saved = window.localStorage.getItem(KEY) === "1"; } catch (e) {}
+  apply(saved);
+  btn.addEventListener("click", function () {
+    var next = !wrapper.classList.contains("sidebar-collapsed");
+    apply(next);
+    try { window.localStorage.setItem(KEY, next ? "1" : "0"); } catch (e) {}
+  });
+})();
+document.addEventListener("DOMContentLoaded", function () {
+  // Khi thu gọn, rê chuột vào biểu tượng sẽ hiện tên mục
+  document.querySelectorAll(".navbar-vertical .nav-link").forEach(function (link) {
+    if (link.title) return;
+    var titleEl = link.querySelector(".nav-link-title");
+    if (titleEl) link.title = titleEl.textContent.trim();
+  });
+  document.querySelectorAll('form input[type="password"]').forEach(function (input) {
+    if (input.dataset.pwdToggle === "1") return;
+    input.dataset.pwdToggle = "1";
+    var wrap = document.createElement("div");
+    wrap.className = "pwd-wrap";
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    input.classList.add("pwd-input");
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "pwd-toggle";
+    btn.title = "Hiện mật khẩu";
+    btn.setAttribute("aria-label", "Hiện mật khẩu");
+    btn.innerHTML = '<i class="fa-solid fa-eye"></i>';
+    wrap.appendChild(btn);
+    btn.addEventListener("click", function () {
+      var show = input.type === "password";
+      input.type = show ? "text" : "password";
+      var label = show ? "Ẩn mật khẩu" : "Hiện mật khẩu";
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+      btn.innerHTML = show
+        ? '<i class="fa-solid fa-eye-slash"></i>'
+        : '<i class="fa-solid fa-eye"></i>';
+    });
+  });
+});
+</script>
 {% endblock %}
