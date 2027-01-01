@@ -1,0 +1,120 @@
+{% extends "sqladmin/layout.html" %}
+{% block content %}
+<style>
+  .acc-panel { border: 1px solid #e6e9ef; box-shadow: none; }
+  .acc-title-icon { color: #6c7a91; font-size: .9rem; margin-right: .45rem; }
+  .acc-avatar {
+    width: 52px; height: 52px; flex: 0 0 52px;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 50%;
+    background: #e8f1fb; color: #2f6fc4;
+    font-size: 1.3rem; font-weight: 700;
+  }
+  .acc-name { font-size: 1.05rem; font-weight: 600; color: #1f2a3d; line-height: 1.3; }
+  .acc-sub { color: #6c7a91; font-size: .84rem; }
+  .acc-list { margin: 0; }
+  .acc-row { display: flex; align-items: baseline; gap: 1rem; padding: .55rem 0; border-top: 1px solid #f0f2f6; }
+  .acc-row:first-child { border-top: 0; padding-top: 0; }
+  .acc-row dt { width: 10.5rem; flex: 0 0 10.5rem; color: #6c7a91; font-weight: 500; font-size: .84rem; }
+  .acc-row dd { margin: 0; color: #1f2a3d; font-size: .9rem; overflow-wrap: anywhere; }
+  .acc-badge { display: inline-flex; align-items: center; padding: .1rem .55rem; border-radius: 999px; font-size: .78rem; font-weight: 600; }
+  .acc-badge.role { background: #eef3fb; color: #2f6fc4; }
+  .acc-badge.ok { background: #e7f6ec; color: #1a7f37; }
+  .acc-badge.err { background: #fdecea; color: #b42318; }
+  .acc-note { color: #6c7a91; font-size: .84rem; line-height: 1.5; }
+  .acc-form .form-label { font-weight: 600; color: #3d4e66; font-size: .86rem; }
+  @media (max-width: 575.98px) {
+    .acc-row { flex-direction: column; gap: .15rem; }
+    .acc-row dt { width: auto; flex: none; }
+  }
+</style>
+
+{% if saved %}
+<div class="col-12">
+  <div class="alert alert-success py-2 mb-0" role="alert">
+    <i class="fa-solid fa-circle-check me-1"></i>Đã đổi mật khẩu. Hãy dùng mật khẩu mới ở lần đăng nhập sau.
+  </div>
+</div>
+{% endif %}
+
+<div class="col-12 col-xl-6">
+  <div class="card acc-panel h-100">
+    <div class="card-header">
+      <h3 class="card-title mb-0"><i class="fa-solid fa-id-card acc-title-icon"></i>Thông tin cá nhân</h3>
+    </div>
+    <div class="card-body">
+      <div class="d-flex align-items-center gap-3 mb-4">
+        <div class="acc-avatar" aria-hidden="true">{{ (account.username[:1] or "A") | upper }}</div>
+        <div class="min-w-0">
+          <div class="acc-name text-truncate">{{ account.full_name or account.username }}</div>
+          <div class="acc-sub">@{{ account.username }}</div>
+        </div>
+      </div>
+
+      <dl class="acc-list">
+        <div class="acc-row"><dt>Tên đăng nhập</dt><dd>{{ account.username }}</dd></div>
+        <div class="acc-row"><dt>Họ và tên</dt><dd>{{ account.full_name or "—" }}</dd></div>
+        <div class="acc-row"><dt>Email</dt><dd>{{ account.email or "—" }}</dd></div>
+        <div class="acc-row">
+          <dt>Vai trò</dt>
+          <dd><span class="acc-badge role">{{ "Quản trị viên" if account.role == "admin" else "Người dùng" }}</span></dd>
+        </div>
+        <div class="acc-row">
+          <dt>Trạng thái</dt>
+          <dd>
+            <span class="acc-badge {{ 'ok' if account.is_active else 'err' }}">{{ "Đang hoạt động" if account.is_active else "Đã khoá" }}</span>
+          </dd>
+        </div>
+        <div class="acc-row"><dt>Tạo lúc</dt><dd>{{ account.created_at or "—" }}</dd></div>
+        <div class="acc-row"><dt>Cập nhật gần nhất</dt><dd>{{ account.updated_at or "—" }}</dd></div>
+      </dl>
+
+      <div class="acc-note mt-3">
+        Muốn đổi họ tên hoặc email?
+        <a href="{{ url_for('admin:edit', identity='user', pk=account.user_id) }}">Sửa ở mục Người dùng</a>.
+        Mật khẩu chỉ lưu dạng băm nên không hiển thị ở đây.
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="col-12 col-xl-6">
+  <div class="card acc-panel h-100">
+    <div class="card-header">
+      <h3 class="card-title mb-0"><i class="fa-solid fa-key acc-title-icon"></i>Đổi mật khẩu</h3>
+    </div>
+    <div class="card-body">
+      {% if error %}
+      <div class="alert alert-danger py-2" role="alert">
+        <i class="fa-solid fa-circle-exclamation me-1"></i>{{ error }}
+      </div>
+      {% endif %}
+
+      <form method="post" action="{{ url_for('admin:view-account-change-password') }}" class="acc-form" autocomplete="off">
+        <div class="mb-3">
+          <label class="form-label" for="current_password">Mật khẩu hiện tại</label>
+          <input type="password" class="form-control" id="current_password" name="current_password"
+            required autocomplete="current-password" placeholder="Nhập mật khẩu đang dùng">
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="new_password">Mật khẩu mới</label>
+          <input type="password" class="form-control" id="new_password" name="new_password"
+            required minlength="6" maxlength="128" autocomplete="new-password" placeholder="Ít nhất 6 ký tự">
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="confirm_password">Nhập lại mật khẩu mới</label>
+          <input type="password" class="form-control" id="confirm_password" name="confirm_password"
+            required minlength="6" maxlength="128" autocomplete="new-password" placeholder="Nhập lại mật khẩu mới">
+        </div>
+        <button type="submit" class="btn btn-primary">
+          <i class="fa-solid fa-key me-1"></i>Đổi mật khẩu
+        </button>
+        <div class="acc-note mt-3">
+          Cần nhập đúng mật khẩu hiện tại. Mật khẩu mới phải khác mật khẩu hiện tại và có ít nhất 6 ký tự.
+          Đổi xong vẫn đang đăng nhập; lần đăng nhập sau hãy dùng mật khẩu mới.
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

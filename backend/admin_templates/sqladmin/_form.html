@@ -103,6 +103,9 @@ document.addEventListener("DOMContentLoaded", function () {
   {{ field_box(form, 'full_name', 'Họ và tên') }}
   {{ field_box(form, 'email', 'Email') }}
   {{ field_box(form, 'password', 'Mật khẩu' if is_new else 'Mật khẩu mới', 'Bỏ trống thì tài khoản chưa đăng nhập được.' if is_new else 'Để trống nếu không đổi mật khẩu.', opts={'autocomplete': 'new-password'}) }}
+  {% if form['password_confirm'] is defined %}
+  {{ field_box(form, 'password_confirm', 'Nhập lại mật khẩu', opts={'autocomplete': 'new-password'}) }}
+  {% endif %}
   {{ field_box(form, 'role', 'Vai trò', 'Quản trị viên vào được khu này.') }}
   {{ field_box(form, 'is_active', 'Cho phép đăng nhập', 'Tắt để khoá tài khoản.', wide=True) }}
 </div>

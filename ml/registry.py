@@ -246,6 +246,58 @@ class ModelRegistry:
         self._append_history(event)
         return event
 
+    def activate_version(self, version: str, *, action: str = "promote") -> tuple[bool, str]:
+        """
+        Chuyển phiên bản đang kích hoạt sang `version` theo yêu cầu quản trị.
+
+        Chỉ cho phép phiên bản có trong manifest, không phải bản nhiễu thí nghiệm,
+        đã đạt cổng đánh giá và vượt qua Smoke Test khi nạp. Append một sự kiện
+        vào `retrain_history.json`; không sửa file mô hình của bản cũ.
+        """
+        version = str(version or "").strip()
+        if version == "v5_noisy_candidate" or "noisy" in version.lower():
+            return False, "Không thể kích hoạt phiên bản nhiễu thí nghiệm v5_noisy_candidate."
+
+        manifest = self._read_manifest()
+        versions = manifest.get("versions", {})
+        info = versions.get(version)
+        if info is None:
+            return False, f"Phiên bản {version} không có trong danh sách quản lý."
+        if info.get("gate_passed") is False:
+            return False, f"Phiên bản {version} chưa đạt cổng đánh giá, không thể kích hoạt."
+
+        ok, msg = self.verify_version_bundle(version)
+        if not ok:
+            return False, f"Phiên bản {version} không vượt qua Smoke Test: {msg}"
+
+        prev_active = manifest.get("active_version")
+        if prev_active == version:
+            return True, f"Phiên bản {version} đang được sử dụng."
+
+        manifest["active_version"] = version
+        self._write_manifest(manifest)
+
+        def _metric_ndcg(ver: str | None) -> float:
+            if not ver or ver not in versions:
+                return 0.0
+            return float(versions[ver].get("metrics", {}).get("NDCG@10", 0.0) or 0.0)
+
+        action_label = "Quay lui (rollback)" if action == "rollback" else "Kích hoạt thủ công"
+        event = {
+            "timestamp": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+            "candidate_version": version,
+            "previous_active_version": prev_active,
+            "active_version_after": version,
+            "candidate_ndcg_at_10": _metric_ndcg(version),
+            "previous_ndcg_at_10": _metric_ndcg(prev_active),
+            "smoke_test_ok": True,
+            "gate_passed": True,
+            "reason": f"{action_label}: chuyển từ {prev_active} sang {version}.",
+            "notes": f"Thao tác quản trị ({action}); đã kiểm tra Smoke Test trước khi kích hoạt.",
+        }
+        self._append_history(event)
+        return True, f"Đã kích hoạt phiên bản {version} (trước đó: {prev_active})."
+
     def load_active_models(self) -> tuple[str, SVDRecommender, CineMatchRanker]:
         """
         Nạp phiên bản đang kích hoạt một lần khi khởi động FastAPI (Mục 6.1 Kế hoạch v3.0).

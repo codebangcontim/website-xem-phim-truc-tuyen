@@ -7,7 +7,8 @@ Cách chạy từ thư mục gốc dự án:
 Dùng CSDL SQLite tạm và bản sao tạm của `models/tfidf.pkl`; không sửa dữ liệu thật.
 
 Các nhóm kiểm tra:
-1. Thiếu cấu hình ADMIN_* -> chặn; chưa đăng nhập -> chuyển về /admin/login.
+1. Khởi động tự tạo admin (mật khẩu băm) khi CSDL chưa có; chưa đăng nhập -> chuyển
+   về /admin/login; tài khoản thường/không hoạt động không đăng nhập được /admin.
 2. Lưu nháp phim mới -> tạo dòng trong `movie_drafts`, không ghi vào `movies`,
    không đổi `tfidf.pkl`.
 3. Mở lại trang tạo phim kèm `?draft_id=...` -> điền sẵn dữ liệu, hiện bảng nháp.
@@ -39,6 +40,10 @@ os.utime(_TMP_TFIDF, None)
 ADMIN_USER = "admin_verify_drafts"
 ADMIN_PASS = "mat_khau_verify_drafts"
 ADMIN_SECRET = "secret_verify_drafts_0123456789"
+# Chỉ dùng để tự tạo admin lần đầu khi CSDL tạm còn trống (không cần sửa .env)
+os.environ["ADMIN_USERNAME"] = ADMIN_USER
+os.environ["ADMIN_PASSWORD"] = ADMIN_PASS
+os.environ["ADMIN_SECRET_KEY"] = ADMIN_SECRET
 
 
 def _sha256(path: Path) -> str:
@@ -78,7 +83,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import inspect, select  # noqa: E402
 
 from backend.db.database import get_engine, get_session_factory  # noqa: E402
-from backend.db.models import Movie, MovieDraft  # noqa: E402
+from backend.auth.security import hash_password  # noqa: E402
+from backend.db.models import Movie, MovieDraft, User  # noqa: E402
 from backend.main import app  # noqa: E402
 
 CHECKS = 0
@@ -128,14 +134,51 @@ def run() -> None:
     with TestClient(app) as client:
         check("movie_drafts" in inspect(get_engine()).get_table_names(), "Có bảng movie_drafts")
 
-        print("\n=== 1. Bảo vệ xác thực ===")
-        for key in ("ADMIN_USERNAME", "ADMIN_PASSWORD", "ADMIN_SECRET_KEY"):
-            os.environ.pop(key, None)
-        r = client.post("/admin/movie/draft/save", data={"title": "x"}, follow_redirects=False)
-        check(r.status_code == 403, f"Thiếu ADMIN_* -> POST lưu nháp trả 403 (nhận {r.status_code})")
-        os.environ["ADMIN_USERNAME"] = ADMIN_USER
-        os.environ["ADMIN_PASSWORD"] = ADMIN_PASS
-        os.environ["ADMIN_SECRET_KEY"] = ADMIN_SECRET
+        print("\n=== 1. Tự tạo admin & bảo vệ xác thực ===")
+        db_admin = get_session_factory()()
+        try:
+            created_admins = db_admin.scalars(
+                select(User).where(User.role == "admin", User.is_active.is_(True))
+            ).all()
+            check(
+                len(created_admins) == 1 and created_admins[0].username == ADMIN_USER,
+                "CSDL trống -> khởi động tự tạo đúng 1 quản trị viên từ ADMIN_USERNAME",
+            )
+            check(
+                bool(created_admins[0].hashed_password)
+                and created_admins[0].hashed_password.startswith("$2")
+                and created_admins[0].hashed_password != ADMIN_PASS,
+                "Mật khẩu admin lưu dạng băm bcrypt, không lưu chữ thường",
+            )
+            db_admin.add(
+                User(
+                    username="user_verify_drafts",
+                    hashed_password=hash_password("mat_khau_user_drafts"),
+                    role="user",
+                    is_active=True,
+                )
+            )
+            db_admin.add(
+                User(
+                    username="admin_locked_drafts",
+                    hashed_password=hash_password(ADMIN_PASS),
+                    role="admin",
+                    is_active=False,
+                )
+            )
+            db_admin.commit()
+        finally:
+            db_admin.close()
+
+        r = client.post("/admin/login", data={"username": ADMIN_USER, "password": "sai_mat_khau"},
+                        follow_redirects=False)
+        check(r.status_code == 400, f"Sai mật khẩu admin bị từ chối -> 400 (nhận {r.status_code})")
+        r = client.post("/admin/login", data={"username": "user_verify_drafts", "password": "mat_khau_user_drafts"},
+                        follow_redirects=False)
+        check(r.status_code == 400, f"Tài khoản role=user không đăng nhập được /admin (nhận {r.status_code})")
+        r = client.post("/admin/login", data={"username": "admin_locked_drafts", "password": ADMIN_PASS},
+                        follow_redirects=False)
+        check(r.status_code == 400, f"Tài khoản admin bị khoá không đăng nhập được (nhận {r.status_code})")
 
         r = client.post("/admin/movie/draft/save", data={"title": "x"}, follow_redirects=False)
         check(r.status_code in (302, 303, 307) and "/admin/login" in r.headers.get("location", ""),

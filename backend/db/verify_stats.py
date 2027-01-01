@@ -8,7 +8,7 @@ Script dùng CSDL SQLite tạm (không ghi vào PostgreSQL thật) và không s�
 `models/tfidf.pkl` hay `ml/data/`.
 
 Các nhóm kiểm tra:
-1. Thiếu cấu hình ADMIN_* -> `/admin/stats` trả 403.
+1. Khởi động tự tạo admin (mật khẩu băm) khi CSDL tạm còn trống.
 2. Chưa đăng nhập -> chuyển hướng về `/admin/login`.
 3. Đã đăng nhập, bảng rỗng -> 200, hiện "Chưa có dữ liệu tương tác".
 4. Có dữ liệu mẫu -> 200, hiện đúng KPI, Top phim, phân bố hành vi/tín hiệu,
@@ -63,7 +63,7 @@ _TFIDF_HASH_BEFORE = _sha256(_REAL_TFIDF)
 _DATA_BEFORE = _data_snapshot()
 
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import inspect  # noqa: E402
+from sqlalchemy import inspect, select  # noqa: E402
 
 from backend.db.database import get_engine, get_session_factory  # noqa: E402
 from backend.db.models import Impression, Interaction, Movie, User, utc_now  # noqa: E402
@@ -144,15 +144,22 @@ def run() -> None:
             "CSDL SQLite tạm có đủ 4 bảng cần thiết",
         )
 
-        print("\n=== 1. Thiếu cấu hình ADMIN_* -> chặn /admin/stats ===")
-        for key in ("ADMIN_USERNAME", "ADMIN_PASSWORD", "ADMIN_SECRET_KEY"):
-            os.environ.pop(key, None)
-        r = client.get("/admin/stats", follow_redirects=False)
-        check(r.status_code == 403, f"Thiếu ADMIN_* -> GET /admin/stats trả 403 (nhận {r.status_code})")
-
-        os.environ["ADMIN_USERNAME"] = ADMIN_USER
-        os.environ["ADMIN_PASSWORD"] = ADMIN_PASS
-        os.environ["ADMIN_SECRET_KEY"] = ADMIN_SECRET
+        print("\n=== 1. Khởi động tự tạo admin trong CSDL ===")
+        db_admin = get_session_factory()()
+        try:
+            admins = db_admin.scalars(
+                select(User).where(User.role == "admin", User.is_active.is_(True))
+            ).all()
+            check(
+                len(admins) == 1 and admins[0].username == ADMIN_USER,
+                "CSDL trống -> tự tạo đúng 1 quản trị viên",
+            )
+            check(
+                bool(admins[0].hashed_password) and admins[0].hashed_password.startswith("$2"),
+                "Mật khẩu admin mới lưu dạng băm bcrypt",
+            )
+        finally:
+            db_admin.close()
 
         print("\n=== 2. Chưa đăng nhập -> chuyển về trang đăng nhập ===")
         r = client.get("/admin/stats", follow_redirects=False)

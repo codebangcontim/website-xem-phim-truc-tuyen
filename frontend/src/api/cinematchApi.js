@@ -134,6 +134,25 @@ function buildLocalFallbackRecommendations(payload) {
   };
 }
 
+/** Phim mới thêm từ trang quản trị (GET /api/movies/new). Lỗi mạng -> danh sách rỗng. */
+export async function getNewMovies({ limit = 12, allowAdult = false } = {}) {
+  try {
+    const params = new URLSearchParams({
+      limit: String(limit),
+      allow_adult: String(Boolean(allowAdult)),
+    });
+    const res = await fetch(`${API_BASE_URL}/api/movies/new?${params.toString()}`);
+    if (!res.ok) throw new Error(`New movies API error: ${res.status}`);
+    const data = await res.json();
+    return {
+      items: (data.items || []).map(enrichMovieRecord),
+      total: data.total ?? 0,
+    };
+  } catch {
+    return { items: [], total: 0 };
+  }
+}
+
 export async function getRecommendations(payload) {
   try {
     const res = await fetchPersonalizedRecommendations(payload);

@@ -16,6 +16,7 @@ from fastapi import APIRouter
 
 from backend.schemas.recommendation import ModelSmokeTestResponse
 from backend.services.inference_service import inference_service
+from backend.services.retrain_service import get_interaction_summary, retrain_service
 
 router = APIRouter(prefix="/api/system/models", tags=["Pillar 2 - Model Lifecycle"])
 
@@ -62,3 +63,29 @@ def hot_reload_active_model() -> dict[str, Any]:
         "reloaded": True,
         "active_version": inference_service.active_version,
     }
+
+
+@router.post("/movies/reload")
+def reload_movie_catalog() -> dict[str, Any]:
+    """Nạp lại kho phim từ CSDL để phim mới/sửa/xoá có hiệu lực ngay trong gợi ý."""
+    count = inference_service.reload_movie_catalog()
+    return {"reloaded": True, "movie_count": count}
+
+
+@router.get("/interactions/summary")
+def interaction_summary() -> dict[str, Any]:
+    """Thống kê tương tác tổng hợp cho trang admin (không có định danh người dùng)."""
+    return get_interaction_summary()
+
+
+@router.get("/retrain/status")
+def retrain_status() -> dict[str, Any]:
+    """Trạng thái tác vụ huấn luyện lại chạy nền."""
+    return retrain_service.get_status()
+
+
+@router.post("/retrain")
+def start_retrain() -> dict[str, Any]:
+    """Bắt đầu huấn luyện lại ở chế độ nền (chống chạy trùng)."""
+    started, message = retrain_service.start()
+    return {"started": started, "message": message, "status": retrain_service.get_status()}

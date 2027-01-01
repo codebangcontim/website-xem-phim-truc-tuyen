@@ -25,7 +25,9 @@ from backend.admin import setup_admin
 from backend.api.profile import me_router as me_profile_router, router as profile_router
 from backend.api.recommend import router as recommend_router
 from backend.api.system_models import router as system_models_router
+from backend.db.admin_bootstrap import ensure_admin_exists
 from backend.db.database import Base, get_engine
+from backend.db.schema_sync import ensure_movies_columns
 from backend.db.models import Movie
 from backend.db.seed_movies import seed_movies
 from backend.services.inference_service import inference_service
@@ -52,8 +54,16 @@ async def lifespan(_app: FastAPI):
     # Nạp mô hình SVD + LightGBM + Ma trận đặc trưng 1 lần duy nhất khi khởi động dịch vụ
     inference_service.startup_load()
     # Tạo sẵn các bảng còn thiếu (impressions, interactions, users, user_settings...)
-    Base.metadata.create_all(bind=get_engine())
+    engine = get_engine()
+    Base.metadata.create_all(bind=engine)
+    # Bổ sung cột mới (trailer_id, is_custom) cho bảng movies đã có sẵn
+    ensure_movies_columns(engine)
     _seed_movies_if_empty()
+    # Luật: hệ thống luôn có ít nhất một quản trị viên đang hoạt động
+    try:
+        ensure_admin_exists()
+    except Exception:  # noqa: BLE001 - không chặn khởi động web
+        logging.getLogger(__name__).exception("Không kiểm tra được tài khoản quản trị")
     yield
 
 

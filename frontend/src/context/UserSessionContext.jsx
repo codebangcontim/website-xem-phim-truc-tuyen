@@ -125,6 +125,10 @@ export function UserSessionProvider({ children }) {
     }
   }, [state]);
 
+  const refreshBackendStatus = useCallback(() => {
+    checkBackendHealth().then((res) => setBackendStatus(res));
+  }, []);
+
   useEffect(() => {
     let active = true;
     checkBackendHealth().then((res) => {
@@ -769,6 +773,7 @@ export function UserSessionProvider({ children }) {
   const value = {
     ...state,
     backendStatus,
+    backendRefresh: refreshBackendStatus,
     toasts,
     profileAnalytics,
     historyOn,

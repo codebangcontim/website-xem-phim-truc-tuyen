@@ -16,10 +16,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import secrets
 import threading
 import time
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -27,8 +29,9 @@ from fastapi import FastAPI
 from jinja2 import ChoiceLoader, FileSystemLoader
 from sqladmin import Admin, BaseView, ModelView, expose
 from sqladmin.authentication import AuthenticationBackend
+from sqladmin.exceptions import ModelValidationError
 from sqladmin.filters import BooleanFilter, OperationColumnFilter, StaticValuesFilter
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import case, delete, func, select, update
 from starlette.datastructures import URL
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
@@ -43,7 +46,7 @@ from backend.auth.admin_session import (
     check_admin_login,
     safe_next,
 )
-from backend.auth.security import hash_password
+from backend.auth.security import hash_password, verify_password
 from backend.db import database
 from backend.db.database import get_engine, get_session_factory
 from backend.db.models import Impression, Interaction, Movie, MovieDraft, User, utc_now
@@ -679,6 +682,47 @@ class MovieAdmin(ModelView, model=Movie):
             old_id = getattr(model, "movie_id", None)
             if old_id is not None:
                 data["movie_id"] = int(old_id)
+        else:
+            # Mã phim nhập tay: phải là số nguyên dương và chưa tồn tại
+            try:
+                new_movie_id = int(data.get("movie_id"))
+            except (TypeError, ValueError):
+                raise ModelValidationError("Mã phim phải là số nguyên dương.")
+            if new_movie_id <= 0:
+                raise ModelValidationError("Mã phim phải là số nguyên dương.")
+            data["movie_id"] = new_movie_id
+            own_session = session is None
+            db_session = session or get_session_factory()()
+            try:
+                existed = db_session.scalar(
+                    select(Movie.movie_id).where(Movie.movie_id == new_movie_id)
+                )
+            finally:
+                if own_session:
+                    db_session.close()
+            if existed is not None:
+                raise ModelValidationError(
+                    f"Mã phim {new_movie_id} đã tồn tại trong kho. Hãy dùng mã khác."
+                )
+
+        # Kiểm tra miền giá trị các cột số (tránh lưu điểm 99/10 hay thời lượng âm)
+        def _as_float(value: object) -> float | None:
+            if value is None or value == "":
+                return None
+            try:
+                return float(value)  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                return None
+
+        vote_average = _as_float(data.get("vote_average"))
+        if vote_average is not None and not (0.0 <= vote_average <= 10.0):
+            raise ModelValidationError("Điểm trung bình phải nằm trong khoảng 0 đến 10.")
+        runtime = _as_float(data.get("runtime"))
+        if runtime is not None and runtime <= 0:
+            raise ModelValidationError("Thời lượng phim phải là số phút lớn hơn 0.")
+        year = _clean_int(data.get("year"))
+        if data.get("year") not in (None, "") and year is not None and not (1888 <= year <= 2100):
+            raise ModelValidationError("Năm phát hành phải nằm trong khoảng 1888 đến 2100.")
 
         # Đồng bộ thể loại khi một trong hai cột để trống
         genres = _clean_text(data.get("genres"))
@@ -706,6 +750,21 @@ class MovieAdmin(ModelView, model=Movie):
     ) -> None:
         """Đồng bộ chỉ mục TF-IDF sau khi CSDL đã commit (chỉ TF-IDF, không SVD/LightGBM)."""
         movie_id = getattr(model, "movie_id", None)
+        # Phim tạo mới từ /admin -> đánh dấu là phim mới thêm (hiện trên trang chủ)
+        if is_created and movie_id is not None:
+            try:
+                db_session = get_session_factory()()
+                try:
+                    db_session.execute(
+                        update(Movie)
+                        .where(Movie.movie_id == int(movie_id))
+                        .values(is_custom=True)
+                    )
+                    db_session.commit()
+                finally:
+                    db_session.close()
+            except Exception:
+                logger.exception("A8: Không đánh dấu được phim mới movie_id=%s", movie_id)
         try:
             movie = _movie_to_dict(model)
             from ml.content import add_or_update_movie
@@ -720,6 +779,9 @@ class MovieAdmin(ModelView, model=Movie):
         except Exception:
             # CSDL đã lưu xong; lỗi chỉ mục không được làm hỏng transaction chính
             logger.exception("A8: Lỗi cập nhật chỉ mục TF-IDF cho movie_id=%s", movie_id)
+
+        # Nạp lại kho phim trong bộ khuyến nghị để phim mới/sửa có hiệu lực ngay
+        _reload_recommendation_catalog(movie_id)
 
         # Lưu thật thành công -> xoá bản nháp tương ứng (nếu có)
         if movie_id is not None:
@@ -776,10 +838,31 @@ class MovieAdmin(ModelView, model=Movie):
         except Exception:
             logger.exception("A8: Lỗi xoá phim movie_id=%s khỏi chỉ mục TF-IDF", movie_id)
 
+        # Nạp lại kho phim trong bộ khuyến nghị để phim đã xoá không còn được gợi ý
+        _reload_recommendation_catalog(movie_id)
+
 
 # ---------------------------------------------------------------------------
 # ModelView: Người dùng
 # ---------------------------------------------------------------------------
+LAST_ADMIN_MESSAGE = "Không thể xoá quản trị viên cuối cùng của hệ thống."
+LAST_ADMIN_ROLE_MESSAGE = (
+    "Không thể hạ vai trò hoặc khoá quản trị viên cuối cùng của hệ thống."
+)
+
+
+def _active_admin_count(db_session, exclude_user_id: int | None = None) -> int:
+    """Số quản trị viên đang hoạt động, có thể trừ một tài khoản đang xét."""
+    stmt = (
+        select(func.count())
+        .select_from(User)
+        .where(User.role == "admin", User.is_active.is_(True))
+    )
+    if exclude_user_id is not None:
+        stmt = stmt.where(User.user_id != exclude_user_id)
+    return int(db_session.scalar(stmt) or 0)
+
+
 _ROLE_LABELS_VI = {"user": "Người dùng", "admin": "Quản trị viên"}
 
 
@@ -865,6 +948,7 @@ class UserAdmin(ModelView, model=User):
 
         class _UserAdminForm(base_form):  # type: ignore[misc, valid-type]
             password = PasswordField("Mật khẩu mới")
+            password_confirm = PasswordField("Nhập lại mật khẩu")
 
         _UserAdminForm.__name__ = base_form.__name__
         return _UserAdminForm
@@ -900,11 +984,130 @@ class UserAdmin(ModelView, model=User):
         request: Request,
         session=None,
     ) -> None:
-        """Băm mật khẩu mới nếu có nhập; để trống khi sửa thì giữ nguyên hash cũ."""
-        new_password = data.pop("password", None)
-        if isinstance(new_password, str) and new_password.strip():
+        """Kiểm tra và băm mật khẩu; chặn vai trò lạ, trùng tên đăng nhập, hạ vai trò/khoá admin cuối cùng."""
+        # `password_confirm` có trong dữ liệu khi được gửi từ biểu mẫu web
+        # (ô để trống vẫn gửi chuỗi rỗng); lời gọi trực tiếp chỉ có `password` thì bỏ qua bước so khớp.
+        confirm_present = "password_confirm" in data
+        raw_password = data.pop("password", None)
+        raw_confirm = data.pop("password_confirm", None)
+        new_password = raw_password if isinstance(raw_password, str) else ""
+        confirm_password = raw_confirm if isinstance(raw_confirm, str) else ""
+
+        if new_password.strip() or confirm_password.strip():
+            if not new_password.strip():
+                raise ModelValidationError("Vui lòng nhập mật khẩu mới.")
+            if len(new_password) < 6:
+                raise ModelValidationError("Mật khẩu phải có ít nhất 6 ký tự.")
+            if len(new_password) > 128:
+                raise ModelValidationError("Mật khẩu tối đa 128 ký tự.")
+            if confirm_present and new_password != confirm_password:
+                raise ModelValidationError("Mật khẩu nhập lại không khớp. Vui lòng nhập lại.")
             model.hashed_password = hash_password(new_password)
+        elif is_created:
+            raise ModelValidationError(
+                "Vui lòng nhập mật khẩu khi thêm tài khoản mới (tối thiểu 6 ký tự)."
+            )
+
+        # Vai trò: chỉ nhận đúng 'user' hoặc 'admin' (tránh lỗi CHECK constraint của CSDL)
+        new_role = _clean_text(data.get("role", getattr(model, "role", "user"))).lower() or "user"
+        if new_role not in ("user", "admin"):
+            raise ModelValidationError(
+                "Vai trò chỉ được là 'user' (người dùng) hoặc 'admin' (quản trị viên)."
+            )
+        data["role"] = new_role
+
+        # Tên đăng nhập không được trùng tài khoản khác
+        username = _clean_text(data.get("username", getattr(model, "username", "")))
+        if username:
+            own_session = session is None
+            db_session = session or get_session_factory()()
+            try:
+                stmt = select(User.user_id).where(User.username == username)
+                if not is_created and getattr(model, "user_id", None) is not None:
+                    stmt = stmt.where(User.user_id != int(model.user_id))
+                if db_session.scalar(stmt) is not None:
+                    raise ModelValidationError(
+                        f"Tên đăng nhập '{username}' đã được sử dụng. Vui lòng chọn tên khác."
+                    )
+            finally:
+                if own_session:
+                    db_session.close()
+
+        if not is_created:
+            new_active = data.get("is_active", model.is_active)
+            if isinstance(new_active, str):
+                new_active = new_active.strip().lower() in ("y", "yes", "true", "1", "on")
+            was_admin = model.role == "admin" and bool(model.is_active)
+            will_be_admin = new_role == "admin" and bool(new_active)
+            if was_admin and not will_be_admin:
+                own_session = session is None
+                db_session = session or get_session_factory()()
+                try:
+                    others = _active_admin_count(db_session, exclude_user_id=model.user_id)
+                finally:
+                    if own_session:
+                        db_session.close()
+                if others == 0:
+                    logger.warning(
+                        "A8: Chặn hạ vai trò/khoá quản trị viên cuối cùng user_id=%s",
+                        model.user_id,
+                    )
+                    raise ModelValidationError(LAST_ADMIN_ROLE_MESSAGE)
         data["updated_at"] = utc_now()
+
+    async def after_model_change(
+        self,
+        data: dict,
+        model: User,
+        is_created: bool,
+        request: Request,
+        session=None,
+    ) -> None:
+        """Đặt thông báo lưu thành công để hiển thị sau khi chuyển trang."""
+        try:
+            request.session["admin_notice"] = (
+                "Đã thêm người dùng mới thành công."
+                if is_created
+                else "Đã cập nhật thông tin người dùng thành công."
+            )
+        except Exception:  # noqa: BLE001 - thiếu phiên vẫn không chặn lưu
+            pass
+
+    async def delete_model(self, request: Request, pk: object) -> None:
+        """Chặn xoá quản trị viên hoạt động cuối cùng của hệ thống."""
+        db_session = get_session_factory()()
+        try:
+            try:
+                target = db_session.get(User, int(str(pk)))
+            except (TypeError, ValueError):
+                target = None
+            if (
+                target is not None
+                and target.role == "admin"
+                and bool(target.is_active)
+                and _active_admin_count(db_session, exclude_user_id=target.user_id) == 0
+            ):
+                logger.warning(
+                    "A8: Chặn xoá quản trị viên cuối cùng user_id=%s", target.user_id
+                )
+                raise ValueError(LAST_ADMIN_MESSAGE)
+        finally:
+            db_session.close()
+        await super().delete_model(request, pk)
+
+    async def on_model_delete(self, model: User, request: Request, session=None) -> None:
+        """Lớp bảo vệ thứ hai: chặn xoá admin cuối cùng ngay trong hook xoá."""
+        if model is None or model.role != "admin" or not bool(model.is_active):
+            return
+        own_session = session is None
+        db_session = session or get_session_factory()()
+        try:
+            others = _active_admin_count(db_session, exclude_user_id=model.user_id)
+        finally:
+            if own_session:
+                db_session.close()
+        if others == 0:
+            raise ValueError(LAST_ADMIN_MESSAGE)
 
 
 # ---------------------------------------------------------------------------
@@ -1290,6 +1493,314 @@ class DraftDeleteView(BaseView):
         return RedirectResponse(str(target), status_code=303)
 
 
+VN_TZ = timezone(timedelta(hours=7))
+
+
+def _format_vn_time(value: datetime | None) -> str:
+    """Đổi thời gian UTC trong CSDL sang giờ Việt Nam, dạng `dd/mm/YYYY HH:MM`."""
+    if value is None:
+        return ""
+    if value.tzinfo is None:
+        # SQLite lưu mất timezone: coi giá trị là UTC
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(VN_TZ).strftime("%d/%m/%Y %H:%M")
+
+
+def _display_iso_time(value: object) -> str:
+    """Đổi chuỗi thời gian ISO (trạng thái huấn luyện) sang giờ Việt Nam để hiển thị."""
+    if not value:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return str(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(VN_TZ).strftime("%d/%m/%Y %H:%M")
+
+
+def _reload_recommendation_catalog(movie_id: object) -> None:
+    """Nạp lại kho phim cho bộ khuyến nghị sau khi admin lưu/xoá phim."""
+    try:
+        from backend.services.inference_service import inference_service
+
+        count = inference_service.reload_movie_catalog()
+        logger.info("Đã nạp lại kho phim khuyến nghị sau thay đổi movie_id=%s (%s phim)", movie_id, count)
+    except Exception:  # noqa: BLE001 - không làm hỏng thao tác admin
+        logger.exception("Lỗi nạp lại kho phim khuyến nghị cho movie_id=%s", movie_id)
+
+
+def _version_number(version: object) -> int:
+    """Số thứ tự phiên bản dạng v1, v2...; trả -1 nếu không phải dạng chuẩn."""
+    match = re.fullmatch(r"v(\d+)", str(version or "").strip())
+    return int(match.group(1)) if match else -1
+
+
+def _set_retrain_notice(request: Request, message: str) -> None:
+    try:
+        request.session["retrain_notice"] = message
+    except Exception:  # noqa: BLE001 - không chặn chuyển hướng
+        pass
+
+
+class RetrainAdminView(BaseView):
+    """Quản trị huấn luyện lại, đồng bộ dữ liệu và phiên bản mô hình."""
+
+    name = "Huấn luyện lại"
+    icon = "fa-solid fa-arrows-rotate"
+
+    @expose("/retrain", methods=["GET"], identity="retrain-page")
+    async def retrain_page(self, request: Request) -> Response:
+        from ml.registry import ModelRegistry
+        from backend.services.inference_service import inference_service
+        from backend.services.retrain_service import get_interaction_summary, retrain_service
+
+        retrain = retrain_service.get_status()
+        retrain["started_at_display"] = _display_iso_time(retrain.get("started_at"))
+        retrain["finished_at_display"] = _display_iso_time(retrain.get("finished_at"))
+
+        try:
+            registry = ModelRegistry(retrain_service.models_dir)
+            lifecycle = registry.get_system_status()
+        except Exception:  # noqa: BLE001 - manifest lỗi vẫn hiển thị phần còn lại
+            logger.exception("Không đọc được trạng thái quản lý phiên bản")
+            lifecycle = {"active_version": None, "versions": [], "retrain_history": []}
+
+        manifest_active = lifecycle.get("active_version")
+        loaded = inference_service.active_version
+        retrain["active_version"] = (
+            loaded if loaded and loaded not in ("unloaded", "None") else manifest_active
+        )
+
+        db_movies_count = 0
+        try:
+            db_session = get_session_factory()()
+            try:
+                db_movies_count = int(
+                    db_session.scalar(select(func.count()).select_from(Movie)) or 0
+                )
+            finally:
+                db_session.close()
+        except Exception:  # noqa: BLE001
+            logger.exception("Không đếm được số phim trong CSDL")
+
+        summary = get_interaction_summary()
+        min_required = max(1, int(summary.get("min_trainable_required") or 1))
+        total = int(summary.get("total_interactions") or 0)
+        trainable = int(summary.get("trainable_interactions") or 0)
+        min_users_required = max(1, int(summary.get("min_unique_users_required") or 1))
+        trainable_users = int(summary.get("trainable_unique_users") or 0)
+        summary["ready"] = trainable >= min_required and trainable_users >= min_users_required
+        summary["ready_pct"] = min(100, int(round(trainable * 100.0 / min_required)))
+        for action in summary.get("actions", []):
+            action["pct"] = _pct(int(action.get("count") or 0), total)
+
+        versions = []
+        for info in list(lifecycle.get("versions") or []):
+            item = dict(info)
+            ver = str(item.get("version") or "")
+            is_active = ver == manifest_active
+            is_noisy = ver == "v5_noisy_candidate" or "noisy" in ver.lower()
+            item["is_active"] = is_active
+            item["is_noisy"] = is_noisy
+            item["can_activate"] = bool(
+                not is_active
+                and not is_noisy
+                and item.get("smoke_test_ok") is True
+                and item.get("gate_passed") is True
+            )
+            item["is_rollback"] = _version_number(ver) < _version_number(manifest_active)
+            item["trained_at_display"] = _display_iso_time(item.get("trained_at"))
+            dr = item.get("data_range") or {}
+            parts = []
+            if dr.get("train_waves"):
+                parts.append(str(dr.get("train_waves")))
+            if dr.get("eval_wave"):
+                parts.append(f"KT: {dr.get('eval_wave')}")
+            item["data_range_text"] = " · ".join(parts) if parts else "—"
+            item["metrics"] = item.get("metrics") or {}
+            versions.append(item)
+        versions.sort(key=lambda v: (_version_number(v.get("version")), str(v.get("version"))), reverse=True)
+
+        history = []
+        for event in reversed(list(lifecycle.get("retrain_history") or [])):
+            entry = dict(event)
+            entry["timestamp_display"] = _display_iso_time(entry.get("timestamp"))
+            history.append(entry)
+
+        try:
+            notice = request.session.pop("retrain_notice", None)
+        except Exception:  # noqa: BLE001 - thiếu session vẫn hiển thị trang
+            notice = None
+
+        context = {
+            "title": "Huấn luyện lại mô hình",
+            "subtitle": "Theo dõi tương tác tổng hợp, huấn luyện lại từ dữ liệu thật và quản lý phiên bản mô hình",
+            "retrain": retrain,
+            "summary": summary,
+            "notice": notice,
+            "db_movies_count": db_movies_count,
+            "versions": versions,
+            "history": history,
+            "manifest_active": manifest_active,
+        }
+        return await self.templates.TemplateResponse(request, "admin_retrain.html", context)
+
+    @expose("/retrain/start", methods=["POST"], identity="retrain-start")
+    async def retrain_start(self, request: Request) -> Response:
+        from backend.services.retrain_service import retrain_service
+
+        started, message = retrain_service.start()
+        logger.info("Yêu cầu huấn luyện lại từ admin: started=%s message=%s", started, message)
+        if not started and message:
+            _set_retrain_notice(request, message)
+        return RedirectResponse(str(request.url_for("admin:view-retrain-page")), status_code=303)
+
+    @expose("/retrain/sync-movies", methods=["POST"], identity="retrain-sync-movies")
+    async def retrain_sync_movies(self, request: Request) -> Response:
+        from backend.services.retrain_service import retrain_service
+
+        ok, message = retrain_service.sync_movies()
+        logger.info("Đồng bộ kho phim từ admin: ok=%s message=%s", ok, message)
+        _set_retrain_notice(request, message if ok else f"Lỗi: {message}")
+        return RedirectResponse(str(request.url_for("admin:view-retrain-page")), status_code=303)
+
+    @expose("/retrain/activate/{version}", methods=["POST"], identity="retrain-activate")
+    async def retrain_activate(self, request: Request) -> Response:
+        from ml.registry import ModelRegistry
+        from backend.services.retrain_service import retrain_service
+
+        # SQLAdmin BaseView chỉ truyền `request`; đọc tham số từ path_params.
+        version = request.path_params.get("version") or request.query_params.get("version") or ""
+        target = str(version).strip()
+        try:
+            registry = ModelRegistry(retrain_service.models_dir)
+            active_now = registry.get_system_status().get("active_version")
+        except Exception:  # noqa: BLE001
+            active_now = None
+        is_rollback = _version_number(target) < _version_number(active_now)
+        if is_rollback:
+            ok, message = retrain_service.rollback_version(target)
+        else:
+            ok, message = retrain_service.promote_version(target)
+        logger.info("Đổi phiên bản active từ admin: target=%s ok=%s message=%s", target, ok, message)
+        _set_retrain_notice(request, message if ok else f"Không thể kích hoạt {target}: {message}")
+        return RedirectResponse(str(request.url_for("admin:view-retrain-page")), status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# Trang "Tài khoản của tôi" (/admin/account) - BaseView
+# ---------------------------------------------------------------------------
+class AccountAdminView(BaseView):
+    """Thông tin cá nhân và đổi mật khẩu của quản trị viên đang đăng nhập."""
+
+    name = "Tài khoản"
+    icon = "fa-solid fa-id-card"
+
+    @staticmethod
+    def _session_user_id(request: Request) -> int | None:
+        """Mã tài khoản đang đăng nhập (lấy từ phiên `/admin`)."""
+        try:
+            value = request.session.get("admin_user_id")
+            return int(value) if value is not None else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _load_account(self, request: Request) -> dict[str, object] | None:
+        """Đọc thông tin cá nhân (không gồm mật khẩu băm) của tài khoản đang đăng nhập."""
+        user_id = self._session_user_id(request)
+        if user_id is None:
+            return None
+        db_session = get_session_factory()()
+        try:
+            user = db_session.get(User, user_id)
+            if user is None:
+                return None
+            return {
+                "user_id": int(user.user_id),
+                "username": _clean_text(user.username),
+                "full_name": _clean_text(user.full_name),
+                "email": _clean_text(user.email),
+                "role": _clean_text(user.role) or "user",
+                "is_active": bool(user.is_active),
+                "created_at": _format_vn_time(user.created_at),
+                "updated_at": _format_vn_time(user.updated_at),
+            }
+        finally:
+            db_session.close()
+
+    @expose("/account", methods=["GET"], identity="account-page")
+    async def account_page(self, request: Request) -> Response:
+        account = self._load_account(request)
+        if account is None:
+            return RedirectResponse(str(request.url_for("admin:login")), status_code=303)
+        context = {
+            "title": "Tài khoản của tôi",
+            "subtitle": "Xem thông tin cá nhân và đổi mật khẩu đăng nhập quản trị",
+            "account": account,
+            "error": None,
+            "saved": request.query_params.get("saved") == "1",
+        }
+        return await self.templates.TemplateResponse(request, "admin_account.html", context)
+
+    @expose("/account/change-password", methods=["POST"], identity="account-change-password")
+    async def change_password(self, request: Request) -> Response:
+        """Đổi mật khẩu của chính tài khoản đang đăng nhập (cần đúng mật khẩu hiện tại)."""
+        account = self._load_account(request)
+        if account is None:
+            return RedirectResponse(str(request.url_for("admin:login")), status_code=303)
+
+        form = await request.form()
+        current_password = str(form.get("current_password") or "")
+        new_password = str(form.get("new_password") or "")
+        confirm_password = str(form.get("confirm_password") or "")
+
+        error: str | None = None
+        if not current_password:
+            error = "Vui lòng nhập mật khẩu hiện tại."
+        elif not new_password.strip():
+            error = "Vui lòng nhập mật khẩu mới."
+        elif len(new_password) < 6:
+            error = "Mật khẩu mới phải có ít nhất 6 ký tự."
+        elif len(new_password) > 128:
+            error = "Mật khẩu mới tối đa 128 ký tự."
+        elif new_password != confirm_password:
+            error = "Mật khẩu nhập lại không khớp. Vui lòng nhập lại."
+        else:
+            db_session = get_session_factory()()
+            try:
+                user = db_session.get(User, int(account["user_id"]))
+                if user is None:
+                    return RedirectResponse(str(request.url_for("admin:login")), status_code=303)
+                if not user.hashed_password or not verify_password(
+                    current_password, user.hashed_password
+                ):
+                    error = "Mật khẩu hiện tại không đúng."
+                elif new_password == current_password:
+                    error = "Mật khẩu mới phải khác mật khẩu hiện tại."
+                else:
+                    user.hashed_password = hash_password(new_password)
+                    user.updated_at = utc_now()
+                    db_session.commit()
+                    logger.info("Admin %s đã tự đổi mật khẩu", user.username)
+            finally:
+                db_session.close()
+
+        if error is None:
+            target = str(request.url_for("admin:view-account-page")) + "?saved=1"
+            return RedirectResponse(target, status_code=303)
+
+        context = {
+            "title": "Tài khoản của tôi",
+            "subtitle": "Xem thông tin cá nhân và đổi mật khẩu đăng nhập quản trị",
+            "account": account,
+            "error": error,
+            "saved": False,
+        }
+        return await self.templates.TemplateResponse(
+            request, "admin_account.html", context, status_code=400
+        )
+
 # ---------------------------------------------------------------------------
 # Gắn vào FastAPI
 # ---------------------------------------------------------------------------
@@ -1335,6 +1846,8 @@ def setup_admin(app: FastAPI) -> Admin:
     admin.add_view(StatsAdminView)
     admin.add_view(MovieAdmin)
     admin.add_view(UserAdmin)
+    admin.add_view(RetrainAdminView)
+    admin.add_view(AccountAdminView)
     # Hai endpoint ẩn (không hiện trên menu) để lưu/xoá bản nháp
     admin.add_view(DraftSaveView)
     admin.add_view(DraftDeleteView)

@@ -5,6 +5,8 @@ Phụ trách tích hợp Học máy (Trụ cột 2): Trần Lê Quang Hữu - MS
 
 from __future__ import annotations
 
+import logging
+import threading
 import time
 import zlib
 from typing import Any
@@ -32,6 +34,51 @@ from ml.prepare_dev_data import prepare_parquet_datasets
 from ml.ranker import CineMatchRanker
 from ml.registry import ModelRegistry
 
+logger = logging.getLogger("cinematch.inference")
+
+MOVIE_COLUMNS = [
+    "movie_id",
+    "tmdb_id",
+    "title",
+    "genres",
+    "genres_all",
+    "keywords",
+    "overview",
+    "director",
+    "cast",
+    "runtime",
+    "adult",
+    "vote_average",
+    "vote_count",
+    "popularity",
+    "year",
+    "created_at",
+]
+
+
+def _read_movies_from_db() -> pd.DataFrame | None:
+    """Đọc kho phim từ bảng `movies` (nguồn admin sửa). Trả None nếu không đọc được."""
+    try:
+        from sqlalchemy import select
+
+        from backend.db.database import get_session_factory
+        from backend.db.models import Movie
+
+        session = get_session_factory()()
+        try:
+            rows = session.scalars(select(Movie)).all()
+            if not rows:
+                return None
+            records = []
+            for row in rows:
+                records.append({col: getattr(row, col, None) for col in MOVIE_COLUMNS})
+            return pd.DataFrame(records)
+        finally:
+            session.close()
+    except Exception:  # noqa: BLE001 - CSDL lỗi thì dùng parquet
+        logger.exception("Không đọc được bảng movies từ CSDL, dùng movies.parquet")
+        return None
+
 
 class RecommendationInferenceService:
     """Nạp sẵn mô hình & ma trận đặc trưng khi khởi động FastAPI (Mục 6.1 Kế hoạch v3.0)."""
@@ -44,20 +91,24 @@ class RecommendationInferenceService:
         self.ctx: HistoricalFeatureContext | None = None
         self.movie_meta: dict[int, dict[str, Any]] = {}
         self.good_exploration_pool: list[int] = []
+        self._history_df: pd.DataFrame | None = None
+        self._catalog_lock = threading.Lock()
 
-    def startup_load(self) -> None:
-        """Nạp dữ liệu đệm và phiên bản mô hình đang kích hoạt."""
-        prepare_parquet_datasets(force=False)
-        movies_df = pd.read_parquet(DATA_DIR / "movies.parquet")
-        t1_df = pd.read_parquet(DATA_DIR / "ratings_T1.parquet")
-        t2_df = pd.read_parquet(DATA_DIR / "ratings_T2.parquet")
-        history_df = pd.concat([t1_df, t2_df], ignore_index=True)
+    def _load_movie_frame(self) -> pd.DataFrame:
+        """Lấy kho phim: ưu tiên bảng `movies` trong CSDL, nếu trống thì dùng parquet."""
+        movies_df = _read_movies_from_db()
+        if movies_df is None or movies_df.empty:
+            movies_df = pd.read_parquet(DATA_DIR / "movies.parquet")
+        # Bổ sung các cột thiếu để phần tính đặc trưng xử lý an toàn
+        for col in ("genres_all", "keywords", "overview", "director", "cast", "runtime", "adult", "tmdb_id"):
+            if col not in movies_df.columns:
+                movies_df[col] = None
+        return movies_df
 
-        ver, svd_model, ranker_model = self.registry.load_active_models()
-        self.active_version = ver
-        self.svd_model = svd_model
-        self.ranker_model = ranker_model
-        self.ctx = build_feature_context(movies_df, history_df, svd_model=svd_model)
+    def _apply_movie_catalog(self, movies_df: pd.DataFrame) -> None:
+        """Dựng lại metadata phim, ma trận TF-IDF nội dung và kho khám phá từ DataFrame phim."""
+        assert self._history_df is not None
+        self.ctx = build_feature_context(movies_df, self._history_df, svd_model=self.svd_model)
 
         self.movie_meta = {}
         for row in movies_df.itertuples(index=False):
@@ -83,6 +134,32 @@ class RecommendationInferenceService:
             m for m in self.movie_meta
             if self.ctx.bayesian_rating.get(m, 3.5) >= 3.45 and self.ctx.popularity_score.get(m, 0.0) <= 0.65
         ] or list(self.movie_meta.keys())
+
+    def reload_movie_catalog(self) -> int:
+        """Nạp lại kho phim từ CSDL ngay sau khi admin thêm/sửa/xoá phim. Trả số phim."""
+        with self._catalog_lock:
+            if self._history_df is None or self.svd_model is None:
+                self.startup_load()
+                return len(self.movie_meta)
+            movies_df = self._load_movie_frame()
+            self._apply_movie_catalog(movies_df)
+            logger.info("Đã nạp lại kho phim cho bộ khuyến nghị: %s phim", len(self.movie_meta))
+            return len(self.movie_meta)
+
+    def startup_load(self) -> None:
+        """Nạp dữ liệu đệm, phiên bản mô hình đang kích hoạt và kho phim."""
+        prepare_parquet_datasets(force=False)
+        t1_df = pd.read_parquet(DATA_DIR / "ratings_T1.parquet")
+        t2_df = pd.read_parquet(DATA_DIR / "ratings_T2.parquet")
+        self._history_df = pd.concat([t1_df, t2_df], ignore_index=True)
+
+        ver, svd_model, ranker_model = self.registry.load_active_models()
+        self.active_version = ver
+        self.svd_model = svd_model
+        self.ranker_model = ranker_model
+
+        with self._catalog_lock:
+            self._apply_movie_catalog(self._load_movie_frame())
 
     def _find_most_similar_liked_title(self, candidate_id: int, liked_movie_ids: list[int]) -> str | None:
         """Tìm phim đã thích có độ tương đồng nội dung + thể loại cao nhất với phim đang đề xuất."""
