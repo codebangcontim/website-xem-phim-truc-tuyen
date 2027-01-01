@@ -5,7 +5,6 @@
   .rt-card-header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; width: 100%; }
   .rt-card-header .card-title { margin: 0; }
   .rt-title-icon { color: #6c7a91; font-size: .9rem; margin-right: .45rem; }
-  .rt-help-btn { display: inline-flex; align-items: center; gap: .4rem; }
   .rt-label { color: #6c7a91; font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
   .rt-status-row { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-top: .4rem; }
   .rt-status { font-size: 1.05rem; font-weight: 600; line-height: 1.25; }
@@ -29,8 +28,6 @@
   .kpi-value { font-size: 1.9rem; font-weight: 600; line-height: 1.2; color: #1f2a3d; }
   .kpi-value .sep { color: #9aa8bb; font-weight: 400; }
   .kpi-unit { color: #6c7a91; font-size: .85rem; font-weight: 400; }
-  .rt-help-icon { color: #8a98ad; cursor: help; font-size: .82rem; }
-  .rt-help-icon:hover { color: #4c7dd9; }
   .bar-row { margin-bottom: .7rem; }
   .bar-row:last-of-type { margin-bottom: .25rem; }
   .bar-head { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; font-size: .9rem; margin-bottom: .25rem; }
@@ -43,12 +40,6 @@
   .rt-section-title { font-size: .95rem; font-weight: 600; color: #1f2a3d; margin-bottom: .6rem; }
   .alert-soft { background: #f6f8fb; border: 1px solid #e6e9ef; color: #51627a; }
   .alert-soft i { color: #6c7a91; }
-  .rt-guide h4 { font-size: .95rem; font-weight: 700; color: #1f2a3d; margin: 1.15rem 0 .4rem; }
-  .rt-guide h4:first-child { margin-top: 0; }
-  .rt-guide p, .rt-guide li { font-size: .88rem; line-height: 1.55; color: #3d4e66; }
-  .rt-guide ol, .rt-guide ul { padding-left: 1.2rem; margin-bottom: .35rem; }
-  .rt-guide li + li { margin-top: .25rem; }
-  .rt-guide code { color: #b42318; background: #fdf2f2; padding: .05rem .3rem; border-radius: 4px; font-size: .82rem; }
   @media (min-width: 1200px) {
     .kpi-item + .kpi-item { border-left: 1px solid #e9edf2; }
   }
@@ -63,12 +54,6 @@
     <div class="card-header">
       <div class="rt-card-header">
         <h3 class="card-title"><i class="fa-solid fa-arrows-rotate rt-title-icon"></i>Điều khiển huấn luyện lại</h3>
-        <button type="button" class="btn btn-outline-secondary btn-sm rt-help-btn"
-          data-bs-toggle="modal" data-bs-target="#retrainHelpModal"
-          title="Hướng dẫn sử dụng và quy trình" aria-label="Hướng dẫn sử dụng và quy trình">
-          <i class="fa-solid fa-circle-question"></i>
-          <span class="d-none d-sm-inline">Hướng dẫn &amp; quy trình</span>
-        </button>
       </div>
     </div>
     <div class="card-body">
@@ -145,9 +130,8 @@
             </form>
 
             {% if retrain.status == 'running' %}
-            <div class="rt-note"><i class="fa-solid fa-arrows-rotate me-1"></i>Đang chạy nền — trang tự làm mới sau vài giây, không cần bấm lại.</div>
+            <div class="rt-note"><i class="fa-solid fa-arrows-rotate me-1"></i>Đang chạy nền — không tắt hoặc khởi động lại máy chủ.</div>
             {% endif %}
-            <div class="rt-note">Phiên bản mới chỉ được áp dụng khi vượt qua kiểm tra chất lượng trên tập T3 cố định.</div>
           </div>
         </div>
       </div>
@@ -163,21 +147,18 @@
         <div class="col-md-4 kpi-item">
           <div class="kpi-label">
             <span><i class="fa-solid fa-chart-column kpi-icon"></i>Tổng tương tác</span>
-            <span class="rt-help-icon" title="Tổng số lượt tương tác của người dùng với phim, gồm cả lượt bị tính là nhiễu hoặc tiêu cực."><i class="fa-solid fa-circle-question"></i></span>
           </div>
           <div class="kpi-value">{{ "{:,}".format(summary.total_interactions) }} <span class="kpi-unit">lượt</span></div>
         </div>
         <div class="col-md-4 kpi-item">
           <div class="kpi-label">
             <span><i class="fa-solid fa-circle-check kpi-icon"></i>Tương tác hợp lệ để huấn luyện</span>
-            <span class="rt-help-icon" title="Chỉ tính tương tác tích cực và không bị tính là nhiễu hay tiêu cực: không tính xem ngắn dưới 10 giây, bỏ qua, không quan tâm, không thích."><i class="fa-solid fa-circle-question"></i></span>
           </div>
           <div class="kpi-value">{{ "{:,}".format(summary.trainable_interactions) }} <span class="kpi-unit">/ {{ summary.min_trainable_required }} tối thiểu</span></div>
         </div>
         <div class="col-md-4 kpi-item">
           <div class="kpi-label">
             <span><i class="fa-solid fa-user-group kpi-icon"></i>Người dùng đăng nhập có tương tác</span>
-            <span class="rt-help-icon" title="Số tài khoản đã đăng nhập có ít nhất một lượt tương tác. Chỉ đếm số lượng, không hiển thị ai là ai."><i class="fa-solid fa-circle-question"></i></span>
           </div>
           <div class="kpi-value">{{ "{:,}".format(summary.active_users_with_interactions) }} <span class="kpi-unit">tài khoản</span></div>
         </div>
@@ -193,9 +174,6 @@
       <h3 class="card-title mb-0"><i class="fa-solid fa-chart-simple rt-title-icon"></i>Quan sát tương tác (tổng hợp)</h3>
     </div>
     <div class="card-body">
-      <div class="alert alert-soft py-2 mb-4" role="alert">
-        <i class="fa-solid fa-shield-halved me-1"></i>{{ summary.privacy_note }}
-      </div>
 
       <div class="row g-4">
         <div class="col-12 col-xl-7">
@@ -253,7 +231,6 @@
               </div>
             </div>
             {% endfor %}
-            <div class="rt-note mt-2">“Tương tác hợp lệ” là tương tác tích cực, không bị tính là nhiễu hoặc tiêu cực (xem ngắn dưới 10 giây, bỏ qua, không quan tâm, không thích).</div>
           {% else %}
           <div class="alert alert-soft mb-0" role="alert">
             <i class="fa-solid fa-circle-info me-1"></i>Chưa có dữ liệu tương tác.
@@ -272,9 +249,6 @@
       <h3 class="card-title mb-0"><i class="fa-solid fa-layer-group rt-title-icon"></i>Danh sách phiên bản mô hình</h3>
     </div>
     <div class="card-body">
-      <div class="alert alert-soft py-2 mb-3" role="alert">
-        <i class="fa-solid fa-shield-halved me-1"></i>Chỉ kích hoạt được phiên bản đã đạt cổng đánh giá và vượt qua Smoke Test. Bản nhiễu thí nghiệm luôn bị chặn.
-      </div>
       <div class="table-responsive">
         <table class="table table-vcenter table-hover rt-table mb-0">
           <thead>
@@ -370,50 +344,6 @@
             {% endfor %}
           </tbody>
         </table>
-      </div>
-    </div>
-  </div>
-</div>
-
-{# 6. Hộp thoại hướng dẫn & quy trình #}
-<div class="modal fade" id="retrainHelpModal" tabindex="-1" aria-labelledby="retrainHelpTitle" aria-hidden="true">
-  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h5 class="modal-title" id="retrainHelpTitle"><i class="fa-solid fa-circle-question me-2"></i>Hướng dẫn huấn luyện lại mô hình</h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
-      </div>
-      <div class="modal-body rt-guide">
-        <h4><i class="fa-solid fa-gears me-1"></i>Cách hoạt động</h4>
-        <ul>
-          <li>Bấm <b>Đồng bộ kho phim</b> để xuất bảng <code>movies</code> từ CSDL ra <code>movies.parquet</code>.</li>
-          <li>Bấm <b>Chạy huấn luyện lại định kỳ</b>: hệ thống xuất kho phim và tương tác người dùng đã đăng nhập, bỏ nhiễu <code>watch_short</code>, rồi gộp vào dữ liệu huấn luyện.</li>
-          <li>Tập <b>T3</b> được giữ nguyên làm bài kiểm tra cố định. Phiên bản mới sinh nối tiếp <code>v5</code>, <code>v6</code>... và không ghi đè các bản cũ.</li>
-          <li>Phiên bản mới qua Smoke Test và cổng đánh giá thì được kích hoạt, nạp nóng ngay; kém hơn thì giữ bản cũ.</li>
-          <li>Có thể bấm <b>Kích hoạt</b> hoặc <b>Rollback</b> ở bảng phiên bản để đổi bản đang dùng (trừ bản nhiễu hoặc bản lỗi Smoke Test).</li>
-        </ul>
-
-        <h4><i class="fa-solid fa-list-ol me-1"></i>Quy trình nên thực hiện</h4>
-        <ol>
-          <li><b>Quản lý kho phim:</b> thêm, sửa hoặc xoá phim ở mục <b>Phim</b>. Lưu xong, gợi ý được cập nhật ngay, không cần huấn luyện lại.</li>
-          <li><b>Thu thập tương tác:</b> theo dõi thẻ <b>Quan sát tương tác</b> bên dưới. Cần tối thiểu {{ summary.min_trainable_required }} tương tác hợp lệ để bật nút.</li>
-          <li><b>Chạy huấn luyện lại:</b> bấm <b>Bắt đầu huấn luyện lại</b> khi thanh dữ liệu đã đủ.</li>
-          <li><b>Chờ hoàn tất:</b> xem trạng thái chuyển sang <b>Hoàn tất</b>, kèm phiên bản mới và kết quả kiểm tra chất lượng.</li>
-          <li><b>Kiểm tra sau khi chạy:</b> mở web người dùng để xem lại gợi ý, chắc chắn phim mới xuất hiện và kết quả hợp lý.</li>
-        </ol>
-
-        <h4><i class="fa-solid fa-triangle-exclamation me-1"></i>Lưu ý và cảnh báo</h4>
-        <ul>
-          <li><b>Không tắt hay khởi động lại máy chủ</b> khi đang chạy: tác vụ chạy bên trong máy chủ. Tắt máy chủ là dừng tác vụ và mất trạng thái đang theo dõi.</li>
-          <li><b>Không ghi đè bản cũ:</b> mỗi lần chạy tạo thư mục phiên bản mới; lịch sử được ghi nối tiếp, không xoá.</li>
-          <li><b>Đủ dữ liệu mới chạy:</b> cần ít nhất {{ summary.min_trainable_required }} tương tác hợp lệ của tối thiểu {{ summary.min_unique_users_required }} người dùng đã đăng nhập.</li>
-          <li><b>Dữ liệu tương tác:</b> chỉ lấy người dùng đã đăng nhập, bỏ <code>watch_short</code> và trọng số 0; ưu tiên điểm sao thật, nếu không có thì quy đổi hành vi ngầm về thang 0.5–5.0.</li>
-          <li><b>Quyền riêng tư:</b> trang chỉ hiển thị số liệu tổng hợp theo phim và hành động; không hiển thị tên, email hay lịch sử xem của từng người dùng.</li>
-          <li><b>Không xoá lịch sử huấn luyện:</b> giữ lại để đối chiếu các phiên bản và các lần kiểm tra chất lượng.</li>
-        </ul>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Đã hiểu</button>
       </div>
     </div>
   </div>

@@ -84,16 +84,12 @@
                 {% if drafts is defined and drafts %}
                 <div class="ms-3 d-inline-block dropdown">
                   <button class="btn btn-outline-warning" type="button" id="draftDropdown"
-                    data-bs-toggle="dropdown" aria-expanded="false"
-                    title="Bản nháp phim chưa đưa vào kho">
+                    data-bs-toggle="dropdown" aria-expanded="false">
                     <i class="fa-solid fa-file-pen me-1"></i>Bản nháp
                     <span class="badge bg-yellow text-dark ms-1">{{ drafts | length }}</span>
                   </button>
                   <div class="dropdown-menu dropdown-menu-end p-2 shadow" aria-labelledby="draftDropdown"
                     style="width: 400px; max-height: 380px; overflow-y: auto;">
-                    <div class="text-muted small px-2 pb-1">
-                      <i class="fa-solid fa-circle-info me-1"></i>Bản nháp chưa đưa vào kho phim
-                    </div>
                     {% for d in drafts %}
                     <div class="border-top px-2 py-2">
                       <div class="d-flex align-items-center gap-2">

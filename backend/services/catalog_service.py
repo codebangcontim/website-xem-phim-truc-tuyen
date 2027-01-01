@@ -25,6 +25,7 @@ TMDB_POSTER = "https://image.tmdb.org/t/p/w342"
 _FIELDS = (
     "movie_id", "tmdb_id", "title", "year", "genres", "runtime", "overview", "director",
     "cast", "vote_average", "vote_count", "poster_path", "adult",
+    "trailer_id", "is_custom", "created_at",
 )
 _LOCK = threading.Lock()
 _CACHE: dict[str, Any] = {"signature": None, "movies": {}, "index": []}
@@ -85,13 +86,18 @@ def _record(row: Mapping[str, Any]) -> dict[str, Any]:
         "vote_count": int(_number(row.get("vote_count")) or 0),
         "poster_url": poster_url(row.get("poster_path")),
         "adult": bool(row.get("adult")),
+        "trailer_id": str(row.get("trailer_id") or "") or None,
+        # Chỉ phim quản trị viên thêm mới có; phim nạp sẵn từ MovieLens thì để trống
+        "added_at": row.get("created_at") if row.get("is_custom") else None,
     }
 
 
 def _parquet_rows() -> Iterable[dict[str, Any]]:
     from ml.content import load_movies
 
-    return load_movies()[list(_FIELDS)].to_dict(orient="records")
+    # File parquet không có các cột chỉ dùng cho web (trailer, ngày thêm): để trống
+    df = load_movies().reindex(columns=list(_FIELDS)).astype(object)
+    return df.where(df.notna(), None).to_dict(orient="records")
 
 
 def _catalog() -> dict[str, Any]:
@@ -120,6 +126,13 @@ def _catalog() -> dict[str, Any]:
 def get_movies(ids: Iterable[int]) -> list[dict[str, Any]]:
     movies = _catalog()["movies"]
     return [movies[i] for i in dict.fromkeys(int(x) for x in ids) if i in movies]
+
+
+def new_movies(limit: int, allow_adult: bool = False) -> tuple[int, list[dict[str, Any]]]:
+    """Phim quản trị viên thêm, mới nhất trước. Trả về (tổng số, `limit` phim đầu)."""
+    added = [m for m in _catalog()["movies"].values() if m["added_at"] and (allow_adult or not m["adult"])]
+    added.sort(key=lambda m: m["added_at"], reverse=True)
+    return len(added), added[:limit]
 
 
 def _match_rank(q: str, genres: set[str], title: str, director: str, movie: dict[str, Any]) -> int | None:

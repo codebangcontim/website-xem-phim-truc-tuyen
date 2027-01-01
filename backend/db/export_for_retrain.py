@@ -214,11 +214,13 @@ def export_interactions_to_ratings_df(session: Session) -> pd.DataFrame:
 
     - Bỏ bản ghi khách (`user_id IS NULL`).
     - Bỏ nhiễu: hành động `watch_short` hoặc `signal_weight == 0.0`.
+    - Bỏ hành vi đã bị thay thế (chấm sao lại, bỏ khỏi danh sách): `drop_superseded`.
     - Ưu tiên `rating` thật (0.5–5.0); nếu không có thì quy đổi theo hành động.
     - Trùng `(userId, movieId)`: giữ bản ghi có rating thật, nếu cùng loại thì
       giữ bản ghi mới nhất.
     """
     from backend.db.models import Interaction
+    from ml.signals import drop_superseded
 
     rows = session.execute(
         select(
@@ -232,14 +234,16 @@ def export_interactions_to_ratings_df(session: Session) -> pd.DataFrame:
         ).where(
             Interaction.user_id.is_not(None),
             Interaction.action != "watch_short",
-            Interaction.signal_weight != 0.0,
-        )
+        ).order_by(Interaction.occurred_at.asc(), Interaction.id.asc())
     ).all()
 
-    records: list[dict[str, Any]] = []
+    by_user: dict[int, list[Any]] = {}
     for row in rows:
-        if row.user_id is None:
-            continue
+        by_user.setdefault(int(row.user_id), []).append(row)
+    current_rows = [row for user_rows in by_user.values() for row in drop_superseded(user_rows)]
+
+    records: list[dict[str, Any]] = []
+    for row in current_rows:
         action = str(row.action or "").strip().lower()
         weight = float(row.signal_weight or 0.0)
         if action == "watch_short" or weight == 0.0:

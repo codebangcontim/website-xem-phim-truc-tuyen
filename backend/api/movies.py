@@ -11,7 +11,7 @@ from backend.auth.dependencies import get_current_user_optional
 from backend.db.database import get_db
 from backend.db.models import User
 from backend.db.user_settings import adult_allowed
-from backend.services.catalog_service import find_movies, get_movies, similar_movies
+from backend.services.catalog_service import find_movies, get_movies, new_movies, similar_movies
 
 router = APIRouter(prefix="/api/movies", tags=["Kho phim"])
 
@@ -43,6 +43,15 @@ def list_movies(
     total, items = find_movies(
         q, genre, from_year, to_year, min_runtime, max_runtime, sort, offset, limit, adult
     )
+    return {"total": total, "items": items}
+
+
+@router.get("/new")
+def list_new_movies(
+    limit: int = Query(default=12, ge=1, le=50), adult: bool = Depends(allow_adult)
+) -> dict[str, Any]:
+    """Phim quản trị viên mới thêm, cho hàng "Phim mới thêm gần đây" ở trang chủ."""
+    total, items = new_movies(limit, adult)
     return {"total": total, "items": items}
 
 

@@ -109,6 +109,11 @@ def _normalize_ratings_columns(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+# Mã tài khoản web (1, 2, 3...) trùng số với người dùng MovieLens (1-610). Cộng thêm khoảng này
+# khi huấn luyện để hai người khác nhau không bị gộp làm một.
+WEB_USER_ID_OFFSET = 1_000_000
+
+
 def _normalize_new_interactions(interactions_df: pd.DataFrame) -> pd.DataFrame:
     """Chuẩn hoá DataFrame tương tác DB về 4 cột nội bộ."""
     if interactions_df is None or len(interactions_df) == 0:
@@ -216,6 +221,7 @@ def run_retrain_pipeline(
             session.close()
 
     new_df = _normalize_new_interactions(interactions_df)
+    new_df["user_id"] += WEB_USER_ID_OFFSET
     valid_movie_ids = set(movies_df["movie_id"].astype(int).tolist())
     new_df = new_df[new_df["movie_id"].isin(valid_movie_ids)].copy()
 

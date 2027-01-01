@@ -68,6 +68,13 @@
       "watch_like": false,
       "exclude": false
     },
+    "remove_from_list": {
+      "weight": 0.0,
+      "type": "neutral",
+      "watch_like": false,
+      "exclude": false,
+      "_doc": "Bo phim khoi Danh sach cua toi: huy tin hieu add_to_list truoc do, khong phai tin hieu am."
+    },
     "skip": {
       "weight": -0.3,
       "type": "negative",

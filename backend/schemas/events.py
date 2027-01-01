@@ -25,6 +25,7 @@ FeedbackAction = Literal[
     "complete",
     "like",
     "add_to_list",
+    "remove_from_list",
     "skip",
     "not_interested",
     "dislike",
@@ -96,7 +97,7 @@ class FeedbackCreate(BaseModel):
 
     movie_id: int = Field(gt=0)
     action: FeedbackAction = Field(
-        description="Hành vi: click, detail_view, play, watch, complete, like, add_to_list, skip, "
+        description="Hành vi: click, detail_view, play, watch, complete, like, add_to_list, remove_from_list, skip, "
         "not_interested, dislike, rating."
     )
     user_id: int | None = Field(default=None, ge=1)

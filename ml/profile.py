@@ -45,7 +45,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import numpy as np
 
 from ml.config import DATA_DIR
-from ml.signals import classify_signal, load_signal_weights, time_decay_factor
+from ml.signals import classify_signal, drop_superseded, load_signal_weights, time_decay_factor
 
 # Điểm nền cho đánh giá offline chỉ dùng T1/T2; file gộp chứa cả tập test cuối.
 BASE_RATING_PATHS = (
@@ -160,7 +160,7 @@ def _ratings_frame():
     return frame
 
 
-def _movie_meta() -> dict[int, dict[str, Any]]:
+def _parquet_meta() -> dict[int, dict[str, Any]]:
     """Bảng tra `movie_id -> {title, genres}` từ `ml/data/movies.parquet` (cache)."""
     global _MOVIE_META
     if _MOVIE_META is not None:
@@ -176,6 +176,20 @@ def _movie_meta() -> dict[int, dict[str, Any]]:
             "genres": [g for g in str(row.genres or "").split("|") if g],
         }
     _MOVIE_META = meta
+    return meta
+
+
+def _movie_meta(movie_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
+    """`movie_id -> {title, genres}`: ưu tiên bảng `movies` để thấy phim admin vừa thêm / sửa."""
+    wanted = [int(m) for m in movie_ids]
+    base = _parquet_meta()
+    meta = {m: base[m] for m in wanted if m in base}
+    try:
+        from backend.services.catalog_service import get_movies
+
+        meta.update({m["movie_id"]: m for m in get_movies(wanted)})
+    except Exception:  # pragma: no cover - CSDL là tuỳ chọn
+        pass
     return meta
 
 
@@ -217,7 +231,7 @@ def _load_session_rows(session: Any, session_key: str) -> list[dict[str, Any]]:
     rows = (
         session.query(Interaction)
         .filter(Interaction.session_key == session_key)
-        .order_by(Interaction.occurred_at.asc())
+        .order_by(Interaction.occurred_at.asc(), Interaction.id.asc())
         .all()
     )
     return [
@@ -337,7 +351,7 @@ def build_profile(
                     excluded.add(movie_id)
 
     accumulate(base_rows, base_anchor)
-    accumulate(db_rows, now)
+    accumulate(drop_superseded(db_rows), now)
     interaction_count = len(base_rows) + len(db_rows)
 
     # `load_exclusion_set` là nguồn chuẩn khi có CSDL; phần trên phủ thêm dữ liệu nền
@@ -357,7 +371,7 @@ def build_profile(
         preference_vector = None
 
     # --- Thể loại ưa thích ---
-    meta = _movie_meta()
+    meta = _movie_meta(effective)
     genre_scores: dict[str, float] = {}
     for movie_id, weight in effective.items():
         for genre in meta.get(movie_id, {}).get("genres", []):

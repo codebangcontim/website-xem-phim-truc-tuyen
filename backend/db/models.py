@@ -30,6 +30,10 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    delete,
+    event,
+    func,
+    select,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -115,7 +119,7 @@ class Interaction(Base):
 
     # --- Hành động ---
     # click | detail_view | play | watch | watch_short | complete | like | add_to_list
-    # | skip | not_interested | dislike | rating
+    # | remove_from_list | skip | not_interested | dislike | rating
     action: Mapped[str] = mapped_column(String(32), nullable=False)
 
     # --- Kết quả ---
@@ -246,6 +250,32 @@ class User(Base):
         return f"<User user_id={self.user_id} username={self.username!r} role={self.role}>"
 
 
+def _user_data_columns() -> list:
+    """Cột `user_id` ở các bảng nối mềm với tài khoản, theo thứ tự xoá an toàn."""
+    return [Interaction.user_id, Impression.user_id, user_settings.UserSettings.user_id]
+
+
+@event.listens_for(User, "after_delete")
+def _delete_user_data(_mapper, connection, user: User) -> None:
+    """Xoá tài khoản thì xoá luôn lịch sử và cài đặt, trong cùng một giao dịch."""
+    for column in _user_data_columns():
+        connection.execute(delete(column.class_).where(column == user.user_id))
+
+
+@event.listens_for(User, "before_insert")
+def _skip_ids_with_old_data(_mapper, connection, user: User) -> None:
+    """
+    SQLite cấp lại mã của tài khoản đã xoá. Nếu CSDL cũ còn sót dữ liệu của mã đó,
+    chọn mã lớn hơn để tài khoản mới không nhận lịch sử của người khác.
+    """
+    if user.user_id is not None or connection.dialect.name != "sqlite":
+        return
+    newest_user = connection.scalar(select(func.max(User.user_id))) or 0
+    newest_data = max(connection.scalar(select(func.max(c))) or 0 for c in _user_data_columns())
+    if newest_data > newest_user:
+        user.user_id = newest_data + 1
+
+
 class MovieDraft(Base):
     """Bản nháp phim đang nhập dở trong khu quản trị (Task A8).
 
@@ -275,3 +305,8 @@ class MovieDraft(Base):
 
     def __repr__(self) -> str:  # pragma: no cover - chỉ để debug
         return f"<MovieDraft draft_id={self.draft_id} source={self.source} movie_id={self.movie_id}>"
+
+
+# Đặt cuối file vì module này dùng lại các khai báo ở trên. Nhờ vậy `create_all` luôn tạo đủ bảng,
+# kể cả trong script chỉ import `backend.db.models`.
+from backend.db import user_settings  # noqa: E402

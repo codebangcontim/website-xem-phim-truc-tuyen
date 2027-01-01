@@ -53,6 +53,7 @@ MOVIE_COLUMNS = [
     "popularity",
     "year",
     "created_at",
+    "poster_path",
 ]
 
 

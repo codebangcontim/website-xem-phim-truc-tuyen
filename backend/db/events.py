@@ -158,7 +158,7 @@ def load_signal_rows(db: Session, user_id: int) -> list[dict[str, Any]]:
     rows: Iterable[Interaction] = (
         db.query(Interaction)
         .filter(Interaction.user_id == user_id)
-        .order_by(Interaction.occurred_at.asc())
+        .order_by(Interaction.occurred_at.asc(), Interaction.id.asc())
         .all()
     )
     return [

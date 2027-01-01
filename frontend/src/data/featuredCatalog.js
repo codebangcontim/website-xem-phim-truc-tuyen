@@ -723,7 +723,8 @@ export function enrichMovieRecord(raw) {
   ];
 
   const yearMatch = String(raw.title || "").match(/\((\d{4})\)/);
-  const trailerId = local?.trailerId || null;
+  // Trailer quản trị viên nhập được ưu tiên hơn trailer có sẵn của 40 phim nổi bật
+  const trailerId = raw.trailer_id || raw.trailerId || local?.trailerId || null;
   const thumbMax = trailerId ? `https://i.ytimg.com/vi/${trailerId}/maxresdefault.jpg` : null;
   const thumbHq = trailerId ? `https://i.ytimg.com/vi/${trailerId}/hqdefault.jpg` : null;
 

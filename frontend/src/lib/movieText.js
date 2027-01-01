@@ -44,6 +44,8 @@ export function describeInteraction(ev) {
     }
     case "them_yeu_thich":
       return { kind: "list", text: `Bạn thêm ${title} vào Danh sách của tôi`, short: "Trong Danh sách của tôi" };
+    case "bo_yeu_thich":
+      return { kind: "list", text: `Bạn bỏ ${title} khỏi Danh sách của tôi`, short: "Đã bỏ khỏi danh sách" };
     case "khong_quan_tam":
       return { kind: "hide", text: `Bạn ẩn ${title} khỏi đề xuất`, short: "Bạn đã ẩn phim này" };
     case "xem_het_trailer":
@@ -65,9 +67,34 @@ export function describeInteraction(ev) {
   }
 }
 
+const STAR_ACTIONS = ["danh_gia_sao", "chon_phim_khoi_dong_nguoi"];
+
+/**
+ * Bỏ hành vi đã bị hành vi sau thay thế (`events` xếp mới -> cũ), cùng quy tắc với
+ * `drop_superseded` trong ml/signals.py: chấm lại thì chỉ tính lần mới nhất; bỏ khỏi danh sách
+ * hoặc ẩn phim thì lần thêm trước đó hết hiệu lực.
+ */
+export function dropSuperseded(events) {
+  const rated = new Set();
+  const unlisted = new Set();
+  return events.filter(({ action, movieId }) => {
+    if (STAR_ACTIONS.includes(action)) {
+      if (rated.has(movieId)) return false;
+      rated.add(movieId);
+    } else if (action === "them_yeu_thich") {
+      return !unlisted.has(movieId);
+    } else if (action === "bo_yeu_thich" || action === "khong_quan_tam") {
+      unlisted.add(movieId);
+      return action === "khong_quan_tam";
+    }
+    return true;
+  });
+}
+
 const SERVER_ACTIONS = {
   rating: "danh_gia_sao",
   add_to_list: "them_yeu_thich",
+  remove_from_list: "bo_yeu_thich",
   not_interested: "khong_quan_tam",
   complete: "xem_het_trailer",
   detail_view: "xem_chi_tiet_lau",

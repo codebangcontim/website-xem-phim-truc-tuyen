@@ -4,7 +4,6 @@ import MovieCard from "./MovieCard";
 
 export default function MovieRow({
   title,
-  subtitle,
   movies,
   ranked = false,
   newlyEnteredIds = null,
@@ -29,7 +28,6 @@ export default function MovieRow({
       <div className="nf-row-header">
         <div>
           <h2 className="nf-row-title">{title}</h2>
-          {subtitle && <p className="nf-row-sub">{subtitle}</p>}
         </div>
         {actionSlot}
       </div>

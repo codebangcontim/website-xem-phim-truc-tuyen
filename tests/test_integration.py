@@ -230,9 +230,8 @@ def test_system_api_needs_admin_login(visitor, account, method, path):
 
 def test_one_login_opens_both_admin_parts(visitor):
     assert _login(visitor, **{**ADMIN, "password": "sai"}).status_code == 400
-    back = "http://localhost:5173/admin/system"
-    r = _login(visitor, back, **ADMIN)
-    assert r.status_code == 302 and r.headers["location"] == back
+    r = _login(visitor, **ADMIN)
+    assert r.status_code == 302 and r.headers["location"].endswith("/admin/")
     assert visitor.get("/api/admin/session").json() == {"username": "quan_tri"}
     assert visitor.get("/api/system/models/report").status_code == 200
     page = visitor.get("/admin/movie/list")

@@ -3,7 +3,7 @@ import { Link, Navigate, useSearchParams } from "react-router-dom";
 import gsap from "gsap";
 import { ArrowRight, Info, MessageSquareText, Play, RefreshCw } from "lucide-react";
 import { fetchSimilar, findMovies } from "../api/accountApi";
-import { getRecommendations, getSimilarMoviesLocal } from "../api/cinematchApi";
+import { getNewMovies, getRecommendations, getSimilarMoviesLocal } from "../api/cinematchApi";
 import { enrichMovieRecord, FEATURED_MOVIES, GENRE_VI_MAP } from "../data/featuredCatalog";
 import { useUserSession } from "../context/UserSessionContext";
 import MovieRow from "../components/MovieRow";
@@ -153,11 +153,11 @@ export default function HomePage() {
   // Hai phim bạn thích gần nhất (≥ 4 sao) làm mốc cho hàng "Vì bạn thích …"
   const anchors = useMemo(() => {
     const liked = Object.entries(ratings)
-      .filter(([, r]) => Number(r) >= 4)
+      .filter(([id, r]) => Number(r) >= 4 && !hidden.has(Number(id)))
       .map(([id]) => Number(id));
     const recent = interactions.filter((ev) => liked.includes(ev.movieId)).map((ev) => ev.movieId);
     return [...new Set([...recent, ...liked.reverse()])].slice(0, 2);
-  }, [ratings, interactions]);
+  }, [ratings, interactions, hidden]);
 
   const [similarRows, setSimilarRows] = useState([]);
   const anchorKey = anchors.join(",");
@@ -234,6 +234,8 @@ export default function HomePage() {
       "short"
     )
   ).map((m) => ({ ...m, reason: `Dài ${Math.round(m.runtime)} phút` }));
+  // Máy chủ lọc phim người lớn theo tài khoản, nên đổi tài khoản thì tải lại
+  const newMovies = visible(useMovies(getNewMovies, () => [], `new_${user?.id}_${user?.allowAdult}`));
   const trendingMovies = visible(
     useMovies(() => browse({ sort: "popular" }), featured(() => true), "popular")
   );
@@ -319,11 +321,6 @@ export default function HomePage() {
       <div className="nf-main-wrap hm-rows">
         <MovieRow
           title="Top 10 dành cho bạn hôm nay"
-          subtitle={
-            hasPersonalSignals
-              ? "Xếp theo gu của bạn. Hai phim cuối giúp bạn thử thể loại mới."
-              : "Chọn vài phim bạn thích để danh sách này thành của riêng bạn."
-          }
           movies={recState.items}
           ranked
           newlyEnteredIds={newlyEnteredIds}
@@ -356,6 +353,10 @@ export default function HomePage() {
           />
         )}
 
+        {newMovies.length > 0 && (
+          <MovieRow title="Phim mới thêm gần đây" movies={newMovies} sourceContext="new_movies" />
+        )}
+
         {/* Thẻ mời hỏi Chat AI (thay cho bộ lọc tâm trạng) */}
         <section className="hm-chat" aria-labelledby="hm-chat-title">
           <div className="hm-chat__text">
@@ -363,9 +364,6 @@ export default function HomePage() {
               <MessageSquareText size={22} aria-hidden="true" />
               Tìm phim bằng một câu hỏi
             </h2>
-            <p className="hm-chat__sub">
-              Nói tâm trạng hoặc thời gian rảnh, Chat AI chọn 5 phim có sẵn trong kho theo gu của bạn.
-            </p>
           </div>
           <ul className="hm-chat__prompts">
             {CHAT_PROMPTS.map((q) => (

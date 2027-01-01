@@ -550,12 +550,6 @@ select {
   letter-spacing: -0.01em;
 }
 
-.nf-row-sub {
-  margin: 2px 0 0;
-  font-size: 0.8rem;
-  color: var(--nf-text-secondary);
-}
-
 .nf-rail-wrapper {
   position: relative;
 }

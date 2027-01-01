@@ -18,37 +18,46 @@ from backend.schemas.recommendation import RecommendRequest, RecommendResponse
 from backend.services.inference_service import inference_service
 from backend.services.poster_service import resolve_posters_batch
 from ml.profile import get_profile
+from ml.signals import drop_superseded
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/recommend", tags=["Recommendation (AI Core)"])
 
 
 def _db_rating_map(user_id: int | None, session_key: str | None) -> dict[int, float]:
-    """Lấy điểm tương tác gần nhất theo từng phim từ bảng `interactions` (A2).
+    """Lấy điểm hiện tại của từng phim từ bảng `interactions` (A2).
 
-    - Có `rating` thì dùng thẳng điểm sao.
+    - Có `rating` thì dùng thẳng điểm sao mới nhất, hành vi khác không ghi đè.
     - Không có `rating`: tín hiệu mạnh -> 4.5, yếu -> 4.0, còn lại bỏ qua.
+    - Ẩn phim / không thích: bỏ điểm đã suy ra từ các hành vi trước đó.
     """
     from backend.db.database import get_session_factory
     from backend.db.models import Interaction
 
     session = get_session_factory()()
     try:
-        query = session.query(Interaction).order_by(Interaction.occurred_at.asc(), Interaction.id.asc())
+        query = session.query(Interaction).order_by(Interaction.occurred_at.desc(), Interaction.id.desc())
         if user_id is not None:
             query = query.filter(Interaction.user_id == int(user_id))
         else:
             query = query.filter(Interaction.session_key == str(session_key))
-        rows = query.limit(1000).all()
+        rows = query.limit(1000).all()[::-1]  # 1000 hành vi mới nhất, xếp cũ -> mới
     finally:
         session.close()
 
     ratings: dict[int, float] = {}
-    for row in rows:
+    starred: set[int] = set()
+    for row in drop_superseded(rows):
         mid = int(row.movie_id)
         rating = getattr(row, "rating", None)
         if rating is not None:
             ratings[mid] = float(rating)
+            starred.add(mid)
+            continue
+        if mid in starred:
+            continue
+        if row.exclude_from_recommendation:
+            ratings.pop(mid, None)
             continue
         weight = float(getattr(row, "signal_weight", 0.0) or 0.0)
         if weight >= 1.0:

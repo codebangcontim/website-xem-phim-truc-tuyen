@@ -5,6 +5,8 @@ FastAPI dependencies cho xác thực JWT: `get_current_user`, `get_current_user_
 
 from __future__ import annotations
 
+from datetime import timezone
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
@@ -24,6 +26,14 @@ def _unauthorized(detail: str = "Cần đăng nhập hoặc token không hợp l
         detail=detail,
         headers=_UNAUTHORIZED_HEADERS,
     )
+
+
+def _issued_before_account(payload: dict, user: User) -> bool:
+    """Token cấp trước khi tài khoản được tạo là của tài khoản cũ đã xoá, trùng mã."""
+    created_at = user.created_at
+    if created_at.tzinfo is None:  # SQLite trả thời gian không kèm múi giờ (đang lưu UTC)
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    return int(payload.get("iat") or 0) < int(created_at.timestamp())
 
 
 def _load_user_from_credentials(
@@ -47,7 +57,7 @@ def _load_user_from_credentials(
         raise _unauthorized("Token thiếu mã người dùng.") from exc
 
     user = db.get(User, user_id)
-    if user is None:
+    if user is None or _issued_before_account(payload, user):
         raise _unauthorized("Người dùng trong token không tồn tại.")
     if not bool(user.is_active):
         raise _unauthorized("Tài khoản đã bị khoá.")

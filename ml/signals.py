@@ -25,7 +25,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 SIGNAL_WEIGHTS_PATH = Path(__file__).resolve().parent / "config" / "signal_weights.json"
 
@@ -120,6 +120,39 @@ def _classify_rating(rating: float, cfg: Mapping[str, Any]) -> SignalDecision:
         exclude_from_recommendation=False,
         reason=f"rating {rating}: tín hiệu trung tính/yếu",
     )
+
+
+# ---------------------------------------------------------------------------
+# Hành vi bị thay thế bởi hành vi sau đó
+# ---------------------------------------------------------------------------
+def drop_superseded(rows: Sequence[Any]) -> list[Any]:
+    """
+    Bỏ những hành vi không còn đúng với lựa chọn hiện tại của người dùng. `rows` xếp cũ -> mới.
+
+    - Chấm sao lại: chỉ giữ lần chấm mới nhất của mỗi phim.
+    - Bỏ khỏi danh sách hoặc ẩn phim: lần "thêm vào danh sách" trước đó hết hiệu lực.
+    - `remove_from_list` chỉ để huỷ lần thêm, không phải tín hiệu chê phim.
+    """
+    rated: set[int] = set()
+    unlisted: set[int] = set()
+    kept: list[Any] = []
+    for row in reversed(rows):
+        is_dict = isinstance(row, Mapping)
+        movie_id = int(row["movie_id"] if is_dict else row.movie_id)
+        action = row["action"] if is_dict else row.action
+        if action == "rating":
+            if movie_id in rated:
+                continue
+            rated.add(movie_id)
+        elif action == "add_to_list" and movie_id in unlisted:
+            continue
+        elif action in ("remove_from_list", "not_interested"):
+            unlisted.add(movie_id)
+            if action == "remove_from_list":
+                continue
+        kept.append(row)
+    kept.reverse()
+    return kept
 
 
 # ---------------------------------------------------------------------------

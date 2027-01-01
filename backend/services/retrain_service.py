@@ -24,8 +24,6 @@ from sqlalchemy import func, select
 
 logger = logging.getLogger("cinematch.retrain")
 
-# Chỉ gộp tương tác tích cực, đã lọc nhiễu, không bị loại trừ (dùng cho thống kê/ngưỡng)
-TRAINABLE_ACTION_EXCLUDES = {"watch_short", "skip", "not_interested", "dislike"}
 MIN_TRAINABLE_INTERACTIONS = 20
 MIN_UNIQUE_USERS = 3
 
@@ -39,6 +37,7 @@ ACTION_LABELS_VI: dict[str, str] = {
     "complete": "Xem hết",
     "like": "Thích",
     "add_to_list": "Thêm vào danh sách",
+    "remove_from_list": "Bỏ khỏi danh sách",
     "skip": "Bỏ qua",
     "not_interested": "Không quan tâm",
     "dislike": "Không thích",
@@ -51,15 +50,17 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
-def _eligible_conditions() -> tuple[Any, ...]:
-    from backend.db.models import Interaction
+def _count_trainable(session: Any) -> tuple[int, int]:
+    """
+    Số cặp (người dùng, phim) và số người dùng mà pipeline sẽ thật sự dùng.
+    Đếm trên chính dữ liệu xuất cho pipeline, để nút huấn luyện không bật rồi mới báo thiếu.
+    """
+    from backend.db.export_for_retrain import export_interactions_to_ratings_df
+    from backend.db.models import Movie
 
-    return (
-        Interaction.user_id.is_not(None),
-        Interaction.exclude_from_recommendation.is_(False),
-        Interaction.signal_weight > 0,
-        Interaction.action.notin_(TRAINABLE_ACTION_EXCLUDES),
-    )
+    df = export_interactions_to_ratings_df(session)
+    df = df[df["movieId"].isin(set(session.scalars(select(Movie.movie_id))))]
+    return len(df), int(df["userId"].nunique())
 
 
 def _read_interaction_rows() -> list[dict[str, Any]] | dict[str, Any]:
@@ -71,23 +72,7 @@ def _read_interaction_rows() -> list[dict[str, Any]] | dict[str, Any]:
         session = get_session_factory()()
         try:
             total = int(session.scalar(select(func.count()).select_from(Interaction)) or 0)
-            eligible = int(
-                session.scalar(
-                    select(func.count())
-                    .select_from(Interaction)
-                    .where(*_eligible_conditions())
-                )
-                or 0
-            )
-            eligible_users = int(
-                session.scalar(
-                    select(func.count(func.distinct(Interaction.user_id))).where(
-                        Interaction.user_id.is_not(None),
-                        *_eligible_conditions(),
-                    )
-                )
-                or 0
-            )
+            eligible, eligible_users = _count_trainable(session)
             actors = int(
                 session.scalar(
                     select(func.count(func.distinct(Interaction.user_id))).where(
@@ -160,10 +145,6 @@ def get_interaction_summary() -> dict[str, Any]:
     summary = _read_interaction_rows()
     summary["min_trainable_required"] = MIN_TRAINABLE_INTERACTIONS
     summary["min_unique_users_required"] = MIN_UNIQUE_USERS
-    summary["privacy_note"] = (
-        "Chỉ hiển thị số liệu tổng hợp theo phim và hành động. "
-        "Không hiển thị tên, email hay lịch sử xem của từng người dùng."
-    )
     return summary
 
 

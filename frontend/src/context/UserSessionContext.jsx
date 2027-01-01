@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import * as api from "../api/accountApi";
 import { getToken, setToken, UNAUTHORIZED_EVENT } from "../api/accountApi";
 import { checkBackendHealth } from "../api/cinematchApi";
-import { displayTitle } from "../lib/movieText";
+import { displayTitle, dropSuperseded } from "../lib/movieText";
 import { enrichMovieRecord, FEATURED_MOVIE_MAP, GENRE_VI_MAP } from "../data/featuredCatalog";
 
 const STORAGE_KEY = "cinematch_user_session_v31";
@@ -106,6 +106,7 @@ function hydrate(prev, account, settings) {
   };
 }
 
+const omitKey = (obj, key) => Object.fromEntries(Object.entries(obj).filter(([k]) => k !== String(key)));
 const addId = (ids, id) => (ids.includes(id) ? ids : [...ids, id]);
 
 const UserSessionContext = createContext(null);
@@ -458,24 +459,22 @@ export function UserSessionProvider({ children }) {
           ratings: nextRatings,
           impliedRatingIds: implied,
           knownMoviesMap: { ...prev.knownMoviesMap, [mid]: movie },
-          interactions: added
-            ? withEvents(prev, [
-                {
-                  id: `fav_${mid}_${Date.now()}`,
-                  timestamp: new Date().toISOString(),
-                  context: sourceContext,
-                  action: "them_yeu_thich",
-                  movieId: mid,
-                  movieTitle: movie.title,
-                  genres: movie.genres || [],
-                  signalWeight: 0.6,
-                  outcome: "Thêm vào Yêu thích (+0.6)",
-                },
-              ])
-            : prev.interactions,
+          interactions: withEvents(prev, [
+            {
+              id: `fav_${mid}_${Date.now()}`,
+              timestamp: new Date().toISOString(),
+              context: sourceContext,
+              action: added ? "them_yeu_thich" : "bo_yeu_thich",
+              movieId: mid,
+              movieTitle: movie.title,
+              genres: movie.genres || [],
+              signalWeight: added ? 0.6 : 0,
+              outcome: added ? "Thêm vào Yêu thích (+0.6)" : "Bỏ khỏi Yêu thích (huỷ lần thêm)",
+            },
+          ]),
         };
       });
-      if (added) track(mid, "add_to_list", sourceContext);
+      track(mid, added ? "add_to_list" : "remove_from_list", sourceContext);
       const title = displayTitle(movie.title);
       showToast(
         added ? `Đã thêm «${title}» vào Danh sách của tôi.` : `Đã bỏ «${title}» khỏi Danh sách của tôi.`
@@ -491,6 +490,9 @@ export function UserSessionProvider({ children }) {
         ...prev,
         dislikedIds: Array.from(new Set([...prev.dislikedIds, mid])),
         favorites: prev.favorites.filter((x) => x !== mid),
+        // Điểm hệ thống tự suy ra (lúc thêm vào danh sách, xem trailer) không còn đúng; sao tự chấm thì giữ
+        ratings: prev.impliedRatingIds.includes(mid) ? omitKey(prev.ratings, mid) : prev.ratings,
+        impliedRatingIds: prev.impliedRatingIds.filter((id) => id !== mid),
         knownMoviesMap: { ...prev.knownMoviesMap, [mid]: movie },
         interactions: withEvents(prev, [
           {
@@ -710,7 +712,7 @@ export function UserSessionProvider({ children }) {
       genreScores[g] = (genreScores[g] || 0) + 0.8;
     }
 
-    const events = state.interactions || [];
+    const events = dropSuperseded(state.interactions || []);
     const total = Math.max(1, events.length);
     const movieInfluenceMap = {};
 
