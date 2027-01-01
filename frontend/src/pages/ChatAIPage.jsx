@@ -34,6 +34,13 @@ function intentParts(intent = {}) {
   const parts = (intent.genres || []).map((g) => GENRE_VI_MAP[g] || g);
   if (intent.mood) parts.push(MOOD_VI[intent.mood] || intent.mood);
   if (intent.free_minutes) parts.push(`khoảng ${Math.round(intent.free_minutes)} phút`);
+  (intent.people || []).forEach((p) =>
+    parts.push(`${p.role === "director" ? "đạo diễn" : "diễn viên"} ${p.name}`)
+  );
+  const { year_from: from, year_to: to } = intent;
+  if (from && to) parts.push(from === to ? `năm ${from}` : `năm ${from}–${to}`);
+  else if (from) parts.push(`từ năm ${from}`);
+  else if (to) parts.push(`đến năm ${to}`);
   if (intent.reference_movie) parts.push(`giống ${displayTitle(intent.reference_movie)}`);
   return parts;
 }
@@ -79,50 +86,35 @@ function ChatTurn({ turn, innerRef, onRate }) {
             <p className="ct-understood">Tìm theo: {parts.join(", ")}</p>
           )}
 
-          <ul className="ct-movies">
-            {movies.map((m) => (
-              <ChatMovie key={m.movie_id} movie={m} />
-            ))}
-          </ul>
+          {movies.length > 0 && (
+            <ul className="ct-movies">
+              {movies.map((m) => (
+                <ChatMovie key={m.movie_id} movie={m} />
+              ))}
+            </ul>
+          )}
 
-          <div className="ct-feedback" role="group" aria-label="Đánh giá câu trả lời">
-            <span className="ct-feedback__ask">Gợi ý này có hợp ý bạn không?</span>
-            <button
-              type="button"
-              className="ct-rate"
-              aria-pressed={turn.feedback === "helpful"}
-              onClick={() => onRate(turn, "helpful")}
-            >
-              <ThumbsUp size={16} aria-hidden="true" /> Hữu ích
-            </button>
-            <button
-              type="button"
-              className="ct-rate"
-              aria-pressed={turn.feedback === "not_helpful"}
-              onClick={() => onRate(turn, "not_helpful")}
-            >
-              <ThumbsDown size={16} aria-hidden="true" /> Không hữu ích
-            </button>
-          </div>
-
-          {/* Bằng chứng cho demo / báo cáo mục 4.5, thu gọn mặc định */}
-          <details className="ct-tech">
-            <summary>Chi tiết kỹ thuật</summary>
-            <dl>
-              <dt>Ý định tách được</dt>
-              <dd>{parts.length ? parts.join(", ") : "Không có"}</dd>
-              <dt>Lời giới thiệu</dt>
-              <dd>
-                {turn.llmUsed
-                  ? "Mô hình ngôn ngữ bên ngoài viết"
-                  : `Mẫu câu có sẵn (${turn.fallbackUsed || "không gọi mô hình ngôn ngữ"})`}
-              </dd>
-              <dt>Mã phim trả về</dt>
-              <dd>{movies.map((m) => m.movie_id).join(", ") || "Không có"}</dd>
-              <dt>Thời gian phản hồi</dt>
-              <dd>{turn.latencyMs} ms</dd>
-            </dl>
-          </details>
+          {movies.length > 0 && (
+            <div className="ct-feedback" role="group" aria-label="Đánh giá câu trả lời">
+              <span className="ct-feedback__ask">Gợi ý này có hợp ý bạn không?</span>
+              <button
+                type="button"
+                className="ct-rate"
+                aria-pressed={turn.feedback === "helpful"}
+                onClick={() => onRate(turn, "helpful")}
+              >
+                <ThumbsUp size={16} aria-hidden="true" /> Hữu ích
+              </button>
+              <button
+                type="button"
+                className="ct-rate"
+                aria-pressed={turn.feedback === "not_helpful"}
+                onClick={() => onRate(turn, "not_helpful")}
+              >
+                <ThumbsDown size={16} aria-hidden="true" /> Không hữu ích
+              </button>
+            </div>
+          )}
         </div>
       )}
     </li>
@@ -180,8 +172,6 @@ export default function ChatAIPage() {
       intent: res.intent || {},
       movies: res.movies || [],
       llmUsed: Boolean(res.llm_used),
-      fallbackUsed: res.fallback_used || null,
-      latencyMs: res.latency_ms || 0,
       feedback: null,
     });
 

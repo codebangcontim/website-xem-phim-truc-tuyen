@@ -109,7 +109,7 @@ def _personalized_catalog_search(
         order = {
             mid: 0.6 * i + 0.4 * taste_rank.get(mid, len(cands)) for i, mid in enumerate(cands)
         }
-        shortlist.sort(key=lambda m: order[int(m["movie_id"])])
+        shortlist.sort(key=lambda m: -1 if m.get("requested") else order[int(m["movie_id"])])
         for m in shortlist:
             m["score"] = round(float(score_map.get(int(m["movie_id"]), 0.0)), 4)
 
@@ -176,7 +176,10 @@ def _run_chat(payload: ChatRequest, request: Request) -> dict[str, Any]:
     if isinstance(res.get("movies"), list):
         attach_posters_to_dicts(res["movies"])
         for movie in res["movies"]:
-            movie.pop("overview_index", None)  # văn bản đã chuẩn hoá, không dành cho người xem
+            # Văn bản đã chuẩn hoá để tìm kiếm, không dành cho người xem
+            movie.pop("overview_index", None)
+            movie.pop("cast", None)
+            movie.pop("requested", None)
     return res
 
 

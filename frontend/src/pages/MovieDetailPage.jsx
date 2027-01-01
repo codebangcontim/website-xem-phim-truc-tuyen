@@ -270,19 +270,6 @@ export default function MovieDetailPage() {
               Không quan tâm, ẩn phim này
             </button>
           </div>
-
-          {/* Bằng chứng Trụ cột 3 cho demo, thu gọn mặc định */}
-          {historyOn && (
-            <details className="md-tech">
-              <summary>Chi tiết kỹ thuật</summary>
-              <p>
-                Thời gian ở trang: {dwellSeconds} giây.{" "}
-                {dwellSeconds >= DWELL_SECONDS
-                  ? "Đã ghi tín hiệu quan tâm yếu."
-                  : `Đủ ${DWELL_SECONDS} giây sẽ ghi tín hiệu quan tâm yếu.`}
-              </p>
-            </details>
-          )}
         </aside>
       </div>
 

@@ -3,7 +3,8 @@ Chat AI tìm phim trong kho theo kiến trúc RAG 5 bước (Task B8 - Trụ c�
 Phụ trách: Thành viên B.
 
 Nguyên tắc bắt buộc (Mục 1.2 & 3.6 Kế hoạch CineMatch v3.1):
-  ① Tách ý định -> thể loại cố định · tâm trạng · thời lượng · phim tham chiếu
+  ① Tách ý định -> thể loại cố định · tâm trạng · thời lượng · năm phát hành · đạo diễn / diễn viên
+     · phim tham chiếu; câu không liên quan tới phim thì dừng ở đây
      (LLM trả JSON; nếu lỗi API hoặc chưa có key -> tự động dùng luật từ khoá tiếng Việt).
   ② Tìm trong kho -> TF-IDF + phim tham chiếu -> `context_rules.filter` -> LightGBM xếp theo gu
      người hỏi -> CHỈ lấy tối đa 5 phim từ CSDL (`/chat/search`).
@@ -20,14 +21,27 @@ import json
 import os
 import re
 import time
-import unicodedata
 from collections import defaultdict, deque
 from functools import lru_cache
 from typing import Any, Callable, Mapping, Sequence
 
 import requests
 
+from ml.chat_query import (
+    NOT_TITLES,
+    WELL_KNOWN,
+    describe_years,
+    extract_capitalized_title,
+    extract_people,
+    extract_years,
+    fold_text,
+    is_off_topic,
+    movie_year,
+    person_matches,
+    resolve_person,
+)
 from ml.context_rules import (
+    apply_hard_safety_filter,
     compute_duration_match,
     filter as filter_with_context_rules,
     load_rules_config,
@@ -69,21 +83,8 @@ class ChatRateLimiter:
         return True, 0
 
 
-# Từ viết hoa hay đứng sau "phim" nhưng không phải tên phim
-_NOT_TITLES = {
-    "hàn", "hàn quốc", "mỹ", "pháp", "nhật", "nhật bản", "anh", "việt", "việt nam", "trung quốc",
-    "thái", "thái lan", "ấn độ", "âu mỹ", "hollywood", "disney", "pixar", "marvel", "ghibli", "noel",
-    "tết", "oscar", "imax", "netflix",
-}
+_SIMILAR = re.compile(r"(?<!\w)(giống|kiểu|tương tự|như|na ná)(?!\w)", re.IGNORECASE)
 _STRICT_TIME = re.compile(r"(?<!\w)(dưới|không quá|tối đa|ít hơn|chỉ rảnh|chỉ có)(?!\w)")
-
-
-@lru_cache(maxsize=40000)
-def fold_text(text: Any) -> str:
-    """Chữ thường, bỏ dấu, bỏ ký tự đặc biệt để so tên phim."""
-    norm = unicodedata.normalize("NFD", str(text or "").lower().replace("đ", "d"))
-    norm = "".join(ch for ch in norm if unicodedata.category(ch) != "Mn")
-    return re.sub(r"[^a-z0-9]+", " ", norm).strip()
 
 
 @lru_cache(maxsize=20000)
@@ -124,22 +125,22 @@ def _extract_reference(text: str) -> str | None:
     )
     if match:
         ref = re.split(
-            r"\s+(?:để|dưới|khoảng|tầm|không|nhưng|mà|với|xem|của|hoặc)\b",
+            r"\s+(?:để|dưới|khoảng|tầm|không|nhưng|mà|với|xem|của|hoặc|sau|trước|năm|từ|do|đóng)\b",
             match.group(1).strip(" .,?!\"'«»"),
             maxsplit=1,
             flags=re.IGNORECASE,
         )[0].strip(" .,?!\"'«»")
         # "phim tương tự tình cảm gia đình": toàn chữ thường tiếng Việt, không phải tên phim
         is_name = any(ch.isupper() or ch.isdigit() for ch in ref) or ref.isascii()
-        if len(ref) >= 2 and is_name and ref.lower() not in _NOT_TITLES | {"phim", "vay"}:
+        if len(ref) >= 2 and is_name and ref.lower() not in NOT_TITLES | {"phim", "vay"} and not ref.startswith("của "):
             return ref
     upper = "A-ZĐÀ-ÖØ-ÞĂĨŨƠƯẠ-Ỹ"
     for match in re.finditer(rf"[Pp]him\s+([{upper}][\w:\'\-]*(?:\s+[{upper}0-9][\w:\'\-]*)*)", text):
         ref = match.group(1).strip(" :-")
         # Dải Unicode tiếng Việt xen kẽ hoa / thường nên kiểm tra lại chữ đầu
-        if ref[:1].isupper() and len(ref) >= 2 and ref.lower() not in _NOT_TITLES:
+        if ref[:1].isupper() and len(ref) >= 2 and ref.lower() not in NOT_TITLES:
             return ref
-    return None
+    return extract_capitalized_title(text)
 
 
 def find_reference_movie(
@@ -169,16 +170,46 @@ def find_reference_movie(
             same_series.append(m)
     if exact or starts:
         return max(exact or starts, key=popularity), True
+    # "Titanic 1997": năm chỉ để phân biệt, tên phim là phần đứng trước
+    dated = re.match(r"^(.*\S)\s+\(?((?:19|20)\d{2})\)?$", str(reference))
+    if dated:
+        same_year = [m for m in movies if movie_year(m) == int(dated.group(2))]
+        found, is_exact = find_reference_movie(dated.group(1), same_year)
+        if is_exact:
+            return found, True
     return (max(same_series, key=popularity), False) if same_series else (None, False)
+
+
+def find_requested_movie(
+    intent: Mapping[str, Any], movies: Sequence[Mapping[str, Any]]
+) -> tuple[Mapping[str, Any] | None, bool]:
+    """
+    Phim tham chiếu của một ý định. Hỏi đích danh kèm tên người ("Parasite của Bong Joon-ho") thì phim trùng tên
+    của người khác không được tính; kèm năm thì ưu tiên bản đúng năm.
+    """
+    reference = intent.get("reference_movie")
+    if reference and intent.get("wants_reference"):
+        if intent.get("people"):
+            movies = [m for m in movies if all(person_matches(p, m) for p in intent["people"])]
+        low, high = intent.get("year_from"), intent.get("year_to")
+        if low or high:
+            dated = [m for m in movies if (low or 0) <= (movie_year(m) or -1) <= (high or 9999)]
+            found, exact = find_reference_movie(reference, dated)
+            if exact:
+                return found, True
+    return find_reference_movie(reference, movies)
 
 
 def extract_intent_rules(
     message: str,
     catalog_titles: Sequence[str] | None = None,
+    catalog_movies: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
     Bộ tách ý định bằng luật từ khoá tiếng Việt/Anh (dùng khi không gọi LLM hoặc làm dự phòng).
-    Trả về: `genres`, `excluded_genres`, `mood`, `free_minutes`, `strict_time`, `reference_movie`.
+    Trả về: `genres`, `excluded_genres`, `mood`, `free_minutes`, `strict_time`, `reference_movie`,
+    `year_from`, `year_to`, `people`, `unknown_person`, `off_topic`.
+    `catalog_movies` dùng để đối chiếu tên đạo diễn / diễn viên với kho phim.
     """
     cfg = load_rules_config()
     text = (message or "").strip()
@@ -186,16 +217,38 @@ def extract_intent_rules(
 
     # 1. Phim tham chiếu; bỏ tên phim khỏi câu để từ trong tên không bị hiểu là thể loại
     reference_movie = _extract_reference(text)
+    movies = catalog_movies or []
+    known_title = bool(reference_movie) and find_reference_movie(reference_movie, movies)[1]
+    if reference_movie and movies and not known_title:
+        # "phim Christopher Nolan" là tên người; "Phim Hành Động Mỹ" là thể loại viết hoa
+        keywords = {**cfg.get("genre_keywords_vi", {}), **cfg.get("mood_keywords_vi", {})}
+        named = resolve_person(reference_movie, movies)
+        if named and " " not in reference_movie and named["movies"] < WELL_KNOWN:
+            named = None  # "Oppenheimer" là tên phim dù có đạo diễn ít phim trùng họ
+        if named or (
+            not reference_movie.isascii() and match_keywords(reference_movie.lower(), keywords)
+        ):
+            reference_movie = None
+    else:
+        named = None
     if reference_movie is None and catalog_titles:
         folded = f" {fold_text(text)} "
+        whole = folded.strip()
         for title in catalog_titles:
             clean = _natural_title(title)
             # Tên một từ ("Speed", "Drama") dễ trùng từ thường nên chỉ nhận tên từ hai từ trở lên
-            if " " in clean and len(clean) >= 7 and f" {fold_text(clean)} " in folded:
+            # (trừ khi cả câu chính là tên đó)
+            if fold_text(clean) == whole or (
+                " " in clean and len(clean) >= 7 and f" {fold_text(clean)} " in folded
+            ):
                 reference_movie = clean
                 break
-    if reference_movie:
-        lower = lower.replace(reference_movie.lower(), " ")
+    people, unknown_person = extract_people(text, movies, skip=reference_movie) if movies else ([], None)
+    if named and not people:
+        people = [named]
+    for name in [reference_movie, *(p["name"] for p in people)]:
+        if name:
+            lower = lower.replace(name.lower(), " ")
 
     # 2. Thể loại không muốn ("không phải kinh dị", "trừ kinh dị")
     genre_kw_map: dict[str, list[str]] = cfg.get("genre_keywords_vi", {})
@@ -225,6 +278,10 @@ def extract_intent_rules(
     elif m_hours:
         free_minutes = round(float(m_hours.group(1).replace(",", ".")) * 60.0, 1)
 
+    # 5. Năm phát hành; câu không có dấu hiệu nào liên quan tới phim thì coi là ngoài chủ đề
+    year_from, year_to = extract_years(lower)
+    has_signal = bool(wanted or excluded or mood or reference_movie or people or unknown_person)
+
     return {
         "genres": [g for g in genre_kw_map if g in wanted and g not in excluded],
         "excluded_genres": [g for g in genre_kw_map if g in excluded],
@@ -233,6 +290,13 @@ def extract_intent_rules(
         "free_minutes": free_minutes,
         "strict_time": free_minutes is not None and bool(_STRICT_TIME.search(lower)),
         "reference_movie": reference_movie,
+        # "muốn xem Inception" cần chính phim đó; "giống Inception" chỉ cần phim tương tự
+        "wants_reference": bool(reference_movie) and not _SIMILAR.search(text),
+        "year_from": year_from,
+        "year_to": year_to,
+        "people": people,
+        "unknown_person": unknown_person,
+        "off_topic": not has_signal and is_off_topic(text),
         "source": "rule_parser",
     }
 
@@ -257,6 +321,26 @@ def _extract_json_block(raw_text: str) -> dict[str, Any] | None:
         return None
 
 
+LLM_TIMEOUT_VI = "Lỗi gọi API LLM: quá thời gian chờ"
+
+
+def _describe_llm_error(exc: Exception) -> str:
+    """Lý do lỗi hiện được cho người xem: không kèm nội dung gốc vì có thể chứa URL hoặc khoá."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status is not None:
+        reason = {
+            400: "yêu cầu hoặc khoá không hợp lệ",
+            401: "khoá không hợp lệ",
+            403: "khoá không có quyền",
+            404: "không tìm thấy mô hình",
+            429: "hết lượt gọi",
+        }.get(status, "dịch vụ báo lỗi")
+        return f"Lỗi gọi API LLM: {reason} (mã {status})"
+    if isinstance(exc, requests.Timeout):
+        return LLM_TIMEOUT_VI
+    return f"Lỗi gọi API LLM ({type(exc).__name__})"
+
+
 def _call_external_llm_json(prompt: str, timeout: float = 12.0) -> tuple[dict[str, Any] | None, str | None]:
     """
     Gọi API mô hình ngôn ngữ lớn bên ngoài (Gemini hoặc OpenAI) bằng biến môi trường `.env`.
@@ -268,11 +352,10 @@ def _call_external_llm_json(prompt: str, timeout: float = 12.0) -> tuple[dict[st
 
     try:
         if provider == "gemini" and gemini_key:
-            model = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
-            url = (
-                f"https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{model}:generateContent?key={gemini_key}"
-            )
+            model = os.getenv("GEMINI_MODEL", "").strip() or "gemini-3.1-flash-lite"
+            # Khoá đi trong header: để trong URL thì nó lọt vào thông báo lỗi và nhật ký
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            headers = {"x-goog-api-key": gemini_key}
             payload = {
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {
@@ -280,7 +363,7 @@ def _call_external_llm_json(prompt: str, timeout: float = 12.0) -> tuple[dict[st
                     "responseMimeType": "application/json",
                 },
             }
-            resp = requests.post(url, json=payload, timeout=timeout)
+            resp = requests.post(url, headers=headers, json=payload, timeout=timeout)
             resp.raise_for_status()
             data = resp.json()
             text = (
@@ -317,21 +400,22 @@ def _call_external_llm_json(prompt: str, timeout: float = 12.0) -> tuple[dict[st
 
         return None, "Chưa cấu hình GEMINI_API_KEY hoặc OPENAI_API_KEY trong .env"
     except Exception as exc:  # noqa: BLE001
-        return None, f"Lỗi gọi API LLM ({type(exc).__name__}): {exc}"
+        return None, _describe_llm_error(exc)
 
 
 def extract_intent(
     message: str,
     catalog_titles: Sequence[str] | None = None,
     use_llm: bool = True,
+    catalog_movies: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
     Bước ① của Chat AI RAG: Tách ý định từ câu hỏi người dùng.
     Ưu tiên gọi LLM với danh sách thể loại cố định của web; nếu lỗi hoặc chưa có key
     thì tự động chuyển sang `extract_intent_rules`.
     """
-    rule_intent = extract_intent_rules(message, catalog_titles=catalog_titles)
-    if not use_llm:
+    rule_intent = extract_intent_rules(message, catalog_titles=catalog_titles, catalog_movies=catalog_movies)
+    if not use_llm or rule_intent["off_topic"]:
         return rule_intent
 
     cfg = load_rules_config()
@@ -340,16 +424,20 @@ def extract_intent(
 
     prompt = (
         "Hãy tách ý định tìm phim từ câu hỏi sau và trả về DUY NHẤT JSON theo mẫu:\n"
-        '{"genres": [], "excluded_genres": [], "mood": null, "free_minutes": null, "reference_movie": null}\n'
+        '{"genres": [], "excluded_genres": [], "mood": null, "free_minutes": null, "reference_movie": null, '
+        '"year_from": null, "year_to": null, "people": []}\n'
         f"- `genres` và `excluded_genres` CHỈ được chọn từ danh sách cố định: {supported_genres}\n"
         f"- `mood` CHỈ được chọn một trong: {supported_moods} hoặc null\n"
+        "- Chỉ điền `genres` khi người dùng nói ra thể loại; KHÔNG suy thể loại từ tâm trạng\n"
         "- `free_minutes`: số phút (float) hoặc null\n"
         "- `reference_movie`: tên phim tham chiếu nếu người dùng có nhắc, ngược lại null\n"
+        "- `year_from`, `year_to`: khoảng năm phát hành (số nguyên, tính cả hai đầu) hoặc null\n"
+        "- `people`: tên đạo diễn hoặc diễn viên được nhắc tới\n"
         f"Câu hỏi người dùng: {message}"
     )
     parsed, err = _call_external_llm_json(prompt, timeout=8.0)
     if parsed is None or err is not None:
-        return rule_intent
+        return {**rule_intent, "llm_error": err}
 
     valid_genres = [g for g in parsed.get("genres", []) if g in supported_genres]
     valid_excl = [g for g in parsed.get("excluded_genres", []) if g in supported_genres]
@@ -364,7 +452,19 @@ def extract_intent(
     merged_genres = list(dict.fromkeys(valid_genres or rule_intent["genres"]))
     merged_excl = list(dict.fromkeys(valid_excl or rule_intent["excluded_genres"]))
 
+    # Luật đọc được năm / tên người thì giữ; LLM chỉ bổ sung, và tên người phải có trong kho
+    years = (rule_intent["year_from"], rule_intent["year_to"])
+    if years == (None, None):
+        years = tuple(
+            y if isinstance(y, int) and 1880 <= y <= 2100 else None
+            for y in (parsed.get("year_from"), parsed.get("year_to"))
+        )
+    people = rule_intent["people"]
+    if not people and isinstance(parsed.get("people"), list):
+        people = [p for p in (resolve_person(str(n), catalog_movies or []) for n in parsed["people"]) if p]
+
     return {
+        **rule_intent,
         "genres": merged_genres,
         "excluded_genres": merged_excl,
         "mood": mood_val,
@@ -372,6 +472,10 @@ def extract_intent(
         "free_minutes": free_val,
         "strict_time": bool(rule_intent.get("strict_time")) and free_val is not None,
         "reference_movie": str(ref_val).strip() if ref_val else None,
+        "year_from": years[0],
+        "year_to": years[1],
+        "people": people,
+        "unknown_person": None if people else rule_intent["unknown_person"],
         "source": "llm",
     }
 
@@ -436,14 +540,82 @@ def _build_template_movie_description(movie: Mapping[str, Any]) -> str:
     return f"Thể loại: {g_vi}{rt_str}{reason_str}."
 
 
+OFF_TOPIC_REPLY_VI = (
+    "Mình chỉ giúp tìm phim trong kho CineMatch. Bạn thử nói thể loại, tâm trạng, thời lượng, năm phát hành, "
+    "đạo diễn hoặc một phim bạn thích nhé."
+)
+
+
+def _genres_vi(intent: Mapping[str, Any]) -> str:
+    return "thể loại " + ", ".join(translate_genre_vi(g).lower() for g in intent["genres"][:3])
+
+
+def _person_vi(person: Mapping[str, Any]) -> str:
+    return f"{'đạo diễn' if person.get('role') == 'director' else 'có diễn viên'} {person['name']}"
+
+
+def apply_catalog_constraints(
+    movies: Sequence[Mapping[str, Any]], intent: Mapping[str, Any]
+) -> tuple[list[Mapping[str, Any]], list[str]]:
+    """
+    Đạo diễn / diễn viên và năm phát hành là điều kiện bắt buộc. Điều kiện nào kho không đáp ứng được thì bỏ
+    và trả tên điều kiện đó (`people`, `years`, `genres`) để câu trả lời nói rõ, không âm thầm đưa phim khác.
+    """
+    pool, unmet = list(movies), []
+    people = intent.get("people") or []
+    low, high = intent.get("year_from"), intent.get("year_to")
+    checks: list[tuple[str, Callable[[Mapping[str, Any]], bool]]] = []
+    if people:
+        checks.append(("people", lambda m: all(person_matches(p, m) for p in people)))
+    if low or high:
+        checks.append(("years", lambda m: bool(movie_year(m)) and (low or 0) <= movie_year(m) <= (high or 9999)))
+    if checks and intent.get("genres"):
+        wanted = set(intent["genres"])
+        checks.append(("genres", lambda m: bool(wanted & set(_genre_list(m)))))
+    for name, matches in checks:
+        kept = [m for m in pool if matches(m)]
+        if kept:
+            pool = kept
+        else:
+            unmet.append(name)
+    return pool, unmet
+
+
+def _availability_note(intent: Mapping[str, Any], catalog: Sequence[Mapping[str, Any]], unmet: Sequence[str]) -> str:
+    """Nói rõ phần yêu cầu mà kho không có. Dùng cho cả câu mẫu và câu do LLM viết."""
+    notes: list[str] = []
+    reference = intent.get("reference_movie")
+    if reference and catalog and not find_requested_movie(intent, catalog)[1]:
+        notes.append(f"Kho CineMatch chưa có phim «{reference}».")
+    elif intent.get("unknown_person"):
+        notes.append(f"Kho CineMatch chưa có phim của «{intent['unknown_person']}».")
+    missing = []
+    if "people" in unmet:
+        missing.append(" và ".join(_person_vi(p) for p in intent["people"]))
+    if "years" in unmet:
+        missing.append(describe_years(intent.get("year_from"), intent.get("year_to")))
+    if "genres" in unmet:
+        missing.append(_genres_vi(intent))
+    if missing:
+        notes.append(f"Kho CineMatch chưa có phim {', '.join(missing)} khớp yêu cầu này.")
+    return " ".join(notes) + (" " if notes else "")
+
+
 def _build_fallback_reply(
-    intent: Mapping[str, Any], count: int, catalog: Sequence[Mapping[str, Any]] | None = None
+    intent: Mapping[str, Any],
+    count: int,
+    catalog: Sequence[Mapping[str, Any]] | None = None,
+    unmet: Sequence[str] = (),
 ) -> str:
     """Câu dẫn mẫu, nói rõ khi kho không có phim người dùng nhắc."""
     cfg = load_rules_config()
     parts: list[str] = []
-    if intent.get("genres"):
-        parts.append("thể loại " + ", ".join(translate_genre_vi(g).lower() for g in intent["genres"][:3]))
+    if intent.get("people") and "people" not in unmet:
+        parts.append(" và ".join(_person_vi(p) for p in intent["people"]))
+    if (intent.get("year_from") or intent.get("year_to")) and "years" not in unmet:
+        parts.append(describe_years(intent.get("year_from"), intent.get("year_to")))
+    if intent.get("genres") and "genres" not in unmet:
+        parts.append(_genres_vi(intent))
     if intent.get("mood"):
         label = cfg.get("mood_labels_vi", {}).get(intent["mood"], intent["mood"])
         parts.append(f"tâm trạng {label.lower()}")
@@ -451,14 +623,13 @@ def _build_fallback_reply(
         word = "tối đa" if intent.get("strict_time") else "khoảng"
         parts.append(f"{word} {int(round(float(intent['free_minutes'])))} phút")
 
-    missing = ""
+    missing = _availability_note(intent, catalog or [], unmet)
     reference = intent.get("reference_movie")
-    if reference and catalog:
-        _, exact = find_reference_movie(reference, catalog)
-        if exact:
-            parts.append(f"giống «{reference}»")
+    if reference and catalog and find_requested_movie(intent, catalog)[1]:
+        if intent.get("wants_reference"):
+            parts.append(f"«{reference}» và phim tương tự")
         else:
-            missing = f"Kho CineMatch chưa có phim «{reference}». "
+            parts.append(f"giống «{reference}»")
     if count == 0:
         return missing + "Chưa tìm được phim hợp yêu cầu, bạn thử nói cách khác nhé."
     if parts:
@@ -497,32 +668,36 @@ def search_catalog_fallback(
     explicit = set(intent.get("genres", []))
     mood_genres = set(intent.get("mood_genres", []))
     free_minutes = intent.get("free_minutes")
-    reference, _ = find_reference_movie(intent.get("reference_movie"), catalog_movies)
+    reference, exact_reference = find_requested_movie(intent, catalog_movies)
     ref_id = int(reference["movie_id"]) if reference else None
     ref_genres = set(_genre_list(reference)) if reference else set()
     similarity = _content_similarity(ref_id) if ref_id is not None else {}
 
-    candidates = [m for m in catalog_movies if int(m["movie_id"]) != ref_id]
+    matched, unmet = apply_catalog_constraints(catalog_movies, intent)
+    constrained = len(matched) < len(catalog_movies)
+    # Đã lọc theo người / năm thì trả đúng số phim khớp, không độn thêm phim khác cho đủ
+    enough = 1 if constrained else top_n
+    candidates = [m for m in matched if int(m["movie_id"]) != ref_id]
     if intent.get("strict_time") and free_minutes:
         # "dưới 2 tiếng" là giới hạn cứng, không cộng thêm phút dung sai
         within = [m for m in candidates if m.get("runtime") and float(m["runtime"]) <= float(free_minutes)]
-        if len(within) >= top_n:
+        if len(within) >= enough:
             candidates = within
     pool = filter_with_context_rules(
         user=user,
         movies=candidates,
         context={
             # Đã nói rõ thể loại thì tâm trạng chỉ dùng để xếp hạng, không nới thể loại ra
-            "mood": None if explicit or ref_id is not None else intent.get("mood"),
-            "preferred_genres": intent.get("genres", []),
+            "mood": None if explicit or constrained or ref_id is not None else intent.get("mood"),
+            "preferred_genres": [] if "genres" in unmet else intent.get("genres", []),
             "excluded_genres": intent.get("excluded_genres", []),
             "free_minutes": free_minutes,
         },
-        min_results=top_n,
+        min_results=enough,
     )
     if len(explicit) > 1:
         all_match = [m for m in pool if explicit <= set(_genre_list(m))]
-        if len(all_match) >= top_n:
+        if len(all_match) >= enough:
             pool = all_match
 
     kids = {"Children", "Animation"}
@@ -549,6 +724,11 @@ def search_catalog_fallback(
     for m in ranked:
         if similarity.get(int(m["movie_id"]), 0.0) >= 0.3:
             m["reason"] = f"nội dung gần với «{_natural_title(reference['title'])}»"
+    if intent.get("wants_reference") and exact_reference:
+        # Hỏi đích danh một phim thì phim đó đứng đầu, kể cả đã xem; luật tuổi vẫn áp dụng
+        viewer = {**(user or {}), "seen_movie_ids": [], "disliked_movie_ids": []}
+        asked = [{**m, "requested": True} for m in apply_hard_safety_filter(viewer, [reference])]
+        ranked = [*asked, *ranked][:top_n]
     return ranked
 
 
@@ -596,7 +776,23 @@ class CineMatchChatEngine:
         titles = [str(m.get("title", "")) for m in self.catalog_movies] if self.catalog_movies else None
 
         # Bước ①: Tách ý định
-        intent = extract_intent(message, catalog_titles=titles, use_llm=use_llm)
+        intent = extract_intent(
+            message, catalog_titles=titles, use_llm=use_llm, catalog_movies=self.catalog_movies
+        )
+        if intent["off_topic"]:
+            return {
+                "ok": True,
+                "reply": OFF_TOPIC_REPLY_VI,
+                "intent": intent,
+                "movies": [],
+                "rejected_out_of_catalog_ids": [],
+                "in_catalog_rate": 1.0,
+                "llm_used": False,
+                "fallback_used": "off_topic",
+                "privacy_notice": PRIVACY_NOTICE_VI,
+                "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+            }
+        _, unmet = apply_catalog_constraints(self.catalog_movies or [], intent)
 
         # Bước ②: Tìm tối đa 5 phim trong kho (gọi search_fn của A+C hoặc fallback nội bộ)
         if self.search_fn is not None:
@@ -608,11 +804,17 @@ class CineMatchChatEngine:
         # Bước ③: Gửi LLM CHỈ 5 phim + tóm tắt (không gửi PII người dùng)
         llm_payload: dict[str, Any] | None = None
         llm_error: str | None = None
-        if use_llm and retrieved:
+        note = _availability_note(intent, self.catalog_movies or [], unmet)
+        if intent.get("llm_error") == LLM_TIMEOUT_VI:
+            # Dịch vụ đang chậm: trả lời ngay bằng câu mẫu, không bắt người dùng chờ thêm một lượt nữa
+            llm_error = LLM_TIMEOUT_VI
+        elif use_llm and retrieved:
             compact_movies = [
                 {
                     "movie_id": int(m["movie_id"]),
                     "title": m.get("title", ""),
+                    "year": movie_year(m),
+                    "director": m.get("director") or None,
                     "genres": m.get("genres", []),
                     "runtime": m.get("runtime"),
                     "overview": str(m.get("overview") or m.get("overview_index") or "")[:300],
@@ -623,8 +825,13 @@ class CineMatchChatEngine:
                 "Bạn là trợ lý giới thiệu phim của website CineMatch.\n"
                 "QUY TẮC BẮT BUỘC:\n"
                 "- CHỈ được nói về các phim trong danh sách JSON dưới đây, TUYỆT ĐỐI không nhắc hay thêm bất kỳ phim nào khác.\n"
-                "- Giữ nguyên chính xác `movie_id` từ danh sách.\n"
-                "- Trả về DUY NHẤT JSON theo mẫu: "
+                "- Giữ nguyên chính xác `movie_id` từ danh sách; viết `description` cho MỌI phim trong danh sách.\n"
+                f"- Danh sách chỉ là {len(compact_movies)} phim được chọn ra từ kho hàng nghìn phim. TUYỆT ĐỐI không nói kho "
+                "có hay không có phim nào, không nói 'chỉ có', 'duy nhất'.\n"
+                "- Chỉ khi các phim lệch rõ với yêu cầu (sai quốc gia, sai chủ đề, sai nhân vật) thì `reply` mới nói: mình chưa tìm được phim khớp hẳn, đây là vài phim để bạn tham khảo.\n"
+                "- `description` chỉ nói về nội dung phim, không nhắc phim thiếu gì so với yêu cầu.\n"
+                + (f"- Người dùng đã được báo trước câu này, đừng nhắc lại: {note}\n" if note else "")
+                + "- Trả về DUY NHẤT JSON theo mẫu: "
                 '{"reply": "1-2 câu dẫn ngắn gọn bằng tiếng Việt", "items": [{"movie_id": 123, "description": "1-2 câu mô tả vì sao phim hợp yêu cầu"}]}\n'
                 f"Câu hỏi người dùng: {message}\n"
                 f"Danh sách phim trong kho CineMatch: {json.dumps(compact_movies, ensure_ascii=False)}"
@@ -640,8 +847,10 @@ class CineMatchChatEngine:
         # Bước ⑤: Dự phòng nếu API lỗi / chưa có key
         llm_used = llm_payload is not None and llm_error is None
         fallback_used = None if llm_used else (llm_error or "catalog_template_fallback")
-        if not reply_text:
-            reply_text = _build_fallback_reply(intent, len(validated_cards), self.catalog_movies)
+        if reply_text:
+            reply_text = note + reply_text
+        else:
+            reply_text = _build_fallback_reply(intent, len(validated_cards), self.catalog_movies, unmet)
 
         return {
             "ok": True,

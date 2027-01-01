@@ -357,47 +357,6 @@ export default function ProfilePage() {
           </>
         )}
       </section>
-
-      {/* ---------- Chi tiết kỹ thuật (cho demo / báo cáo Trụ cột 3) ---------- */}
-      <details className="pf-tech">
-        <summary>Chi tiết kỹ thuật: tín hiệu và trọng số</summary>
-        <div className="pf-tech__scroll">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Thời điểm</th>
-                <th scope="col">Ngữ cảnh</th>
-                <th scope="col">Hành động</th>
-                <th scope="col">Kết quả</th>
-                <th scope="col" className="num">
-                  Trọng số
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {interactions.slice(0, 25).map((ev) => (
-                <tr key={ev.id}>
-                  <td>{new Date(ev.timestamp).toLocaleString("vi-VN")}</td>
-                  <td>
-                    <code>{ev.context}</code>
-                  </td>
-                  <td>{ev.movieTitle}</td>
-                  <td>{ev.outcome}</td>
-                  <td className={`num ${ev.signalWeight >= 0 ? "pos" : "neg"}`}>
-                    {ev.signalWeight >= 0 ? `+${ev.signalWeight}` : ev.signalWeight}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {genreChartData.length > 0 && (
-          <p className="pf-sub">
-            Điểm thể loại:{" "}
-            {genreChartData.map((g) => `${g.genreVi} ${g.score}`).join(" · ")}
-          </p>
-        )}
-      </details>
     </div>
   );
 }

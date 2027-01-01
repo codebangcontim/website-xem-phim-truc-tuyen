@@ -101,6 +101,14 @@
     "dem_khuya": ["đêm khuya", "rùng rợn", "sợ hãi", "kinh dị"],
     "gia_dinh": ["gia đình", "cả nhà", "cuối tuần cùng con"]
   },
+  "movie_words_vi": [
+    "phim", "xem", "coi", "gợi ý", "đề xuất", "giới thiệu", "movie", "film", "rạp", "đạo diễn", "diễn viên",
+    "giải trí", "rảnh", "thể loại", "chiếu"
+  ],
+  "offtopic_words_vi": [
+    "thời tiết", "dự báo", "nhiệt độ", "giá vàng", "chứng khoán", "tỷ giá", "bóng đá", "tỷ số", "xổ số",
+    "nấu ăn", "công thức", "phương trình", "giải bài", "bài tập", "viết code", "lập trình", "tin tức", "bản đồ"
+  ],
   "mood_labels_vi": {
     "vui": "Vui vẻ",
     "nhe_nhang": "Nhẹ nhàng",
