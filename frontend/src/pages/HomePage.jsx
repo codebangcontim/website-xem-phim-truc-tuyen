@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import gsap from "gsap";
 import { Info, MessageSquareText, Play, RefreshCw } from "lucide-react";
-import { getRecommendations, getSimilarMoviesLocal } from "../api/cinematchApi";
+import { getNewMovies, getRecommendations, getSimilarMoviesLocal } from "../api/cinematchApi";
 import { FEATURED_MOVIES, GENRE_VI_MAP } from "../data/featuredCatalog";
 import { useUserSession } from "../context/UserSessionContext";
 import MovieCard from "../components/MovieCard";
@@ -35,6 +35,7 @@ export default function HomePage() {
   });
 
   const [newlyEnteredIds, setNewlyEnteredIds] = useState(new Set());
+  const [newMovies, setNewMovies] = useState([]);
   const prevIdsRef = useRef(previousTop10Ids || []);
   const heroBoxRef = useRef(null);
 
@@ -85,6 +86,19 @@ export default function HomePage() {
     loadRecommendations();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [payloadKey]);
+
+  // Phim mới thêm từ trang quản trị (/admin) -> hiện ở hàng "Phim mới thêm gần đây"
+  useEffect(() => {
+    let active = true;
+    getNewMovies({ limit: 12, allowAdult: Boolean(user?.allowAdult) }).then((res) => {
+      if (!active) return;
+      setNewMovies(res.items);
+      rememberMovies(res.items);
+    });
+    return () => {
+      active = false;
+    };
+  }, [user?.allowAdult, rememberMovies]);
 
   // Hero entrance một lần duy nhất khi tải trang (GSAP + tôn trọng prefers-reduced-motion)
   useEffect(() => {
@@ -345,6 +359,15 @@ export default function HomePage() {
           movies={trendingMovies}
           showReason={false}
           sourceContext="trending"
+        />
+
+        {/* Hàng 4: PHIM MỚI THÊM TỪ QUẢN TRỊ */}
+        <MovieRow
+          title="Phim mới thêm gần đây"
+          subtitle="Những phim vừa được thêm vào kho CineMatch từ trang quản trị."
+          movies={newMovies.filter((m) => !dislikedIds.includes(m.movie_id))}
+          showReason={false}
+          sourceContext="new_movies"
         />
       </div>
     </div>

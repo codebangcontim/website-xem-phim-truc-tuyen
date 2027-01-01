@@ -11,9 +11,93 @@
     flex: 1 1 auto;
     min-height: 100%;
   }
+  /* Nút thu gọn / mở rộng thanh menu bên trái (nằm riêng, không đẩy tên ứng dụng) */
+  .navbar-vertical > .container-fluid { position: relative; }
+  .navbar-vertical .sidebar-toggle-btn {
+    position: absolute;
+    top: 0.65rem;
+    right: 0.55rem;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    flex-shrink: 0;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 6px;
+    background: transparent;
+    color: #cfd8e3;
+    cursor: pointer;
+  }
+  .navbar-vertical .sidebar-toggle-btn:hover,
+  .navbar-vertical .sidebar-toggle-btn:focus-visible {
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    outline: none;
+  }
+  .wrapper .navbar-vertical { transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+  .wrapper .page-wrapper { transition: margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+  @media (max-width: 767.98px) {
+    .navbar-vertical .sidebar-toggle-btn { display: none; }
+  }
+  /* Trạng thái thu gọn: thanh menu chỉ còn biểu tượng, nội dung dãn rộng ra */
+  @media (min-width: 768px) {
+    .wrapper.sidebar-collapsed .navbar-vertical {
+      width: 4.5rem;
+      overflow-x: hidden;
+    }
+    .wrapper.sidebar-collapsed .page-wrapper { margin-left: 4.5rem !important; }
+    .wrapper.sidebar-collapsed .navbar-vertical .navbar-brand { display: none; }
+    .wrapper.sidebar-collapsed .sidebar-toggle-btn {
+      top: 0.7rem;
+      right: auto;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+    /* Chừa chỗ cho nút thu gọn để nó không đè lên mục menu đầu tiên */
+    .wrapper.sidebar-collapsed .navbar-vertical #navbar-menu { margin-top: 2.75rem; }
+    .wrapper.sidebar-collapsed .navbar-vertical .navbar-nav .nav-link {
+      justify-content: center;
+      padding: 0.55rem 0 !important;
+      margin: 0.15rem 0.4rem;
+    }
+    .wrapper.sidebar-collapsed .navbar-vertical .nav-link-title { display: none; }
+    .wrapper.sidebar-collapsed .navbar-vertical .nav-link-icon {
+      display: inline-block !important;
+      margin: 0 !important;
+      font-size: 1.05rem;
+    }
+    .wrapper.sidebar-collapsed .sidebar-bottom { margin: auto 0.4rem 1rem; }
+    .wrapper.sidebar-collapsed .sidebar-bottom .btn {
+      justify-content: center;
+      padding: 0.5rem 0 !important;
+    }
+    .wrapper.sidebar-collapsed .sidebar-bottom .btn span { display: none; }
+    .wrapper.sidebar-collapsed .sidebar-bottom .btn i { margin: 0 !important; }
+  }
+  /* Cụm nút cuối thanh menu (Về trang chủ + Đăng xuất) */
+  .navbar-vertical .sidebar-bottom {
+    margin: auto 0.5rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .navbar-vertical .home-btn {
+    background-color: transparent !important;
+    border-color: rgba(255, 255, 255, 0.28) !important;
+    color: #fff !important;
+    font-weight: 600;
+  }
+  .navbar-vertical .home-btn:hover,
+  .navbar-vertical .home-btn:focus {
+    background-color: rgba(255, 255, 255, 0.12) !important;
+    border-color: rgba(255, 255, 255, 0.5) !important;
+    color: #fff !important;
+  }
   .navbar-vertical .logout-btn {
-    margin-top: auto;
-    margin-bottom: 1rem;
+    margin: 0 !important;
     background-color: #d63939 !important;
     border-color: #d63939 !important;
     color: #fff !important;
@@ -58,8 +142,20 @@
     line-height: 1.4;
     color: #6c7a91;
   }
+  /* Nút hiện/ẩn mật khẩu trong ô nhập mật khẩu */
+  .pwd-wrap { position: relative; }
+  .pwd-wrap .pwd-input { width: 100%; padding-right: 2.5rem; }
+  .pwd-wrap .pwd-toggle {
+    position: absolute; top: 50%; right: .3rem; transform: translateY(-50%);
+    width: 2rem; height: 2rem; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: 6px; background: transparent;
+    color: #6c7a91; cursor: pointer;
+  }
+  .pwd-wrap .pwd-toggle:hover,
+  .pwd-wrap .pwd-toggle:focus-visible { color: #2f6fc4; background: #eef3fb; outline: none; }
 </style>
-<div class="wrapper">
+<div class="wrapper" id="adminWrapper">
   <aside class="navbar navbar-expand-lg navbar-vertical navbar-expand-md navbar-dark" data-bs-theme="dark">
     <div class="container-fluid">
       <h1 class="navbar-brand navbar-brand-autodark">
@@ -71,6 +167,11 @@
           {% endif %}
         </a>
       </h1>
+      <button type="button" class="sidebar-toggle-btn" id="sidebarCollapseBtn"
+        aria-controls="navbar-menu" aria-expanded="true"
+        title="Thu gọn thanh menu" aria-label="Thu gọn thanh menu">
+        <i class="fa-solid fa-angles-left"></i>
+      </button>
       <nav class="navbar navbar-expand-sm shadow-none" id="navbar-menu"
         data-sqladmin-menu="{{ admin.base_url }}">
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarSupportedContent"
@@ -81,12 +182,18 @@
           {{ display_menu(admin._menu, request) }}
         </div>
       </nav>
-      {% if admin.authentication_backend %}
-      <a href="{{ request.url_for('admin:logout') }}" class="btn btn-secondary btn-icon logout-btn mx-2 px-2">
-        <span class="me-2">{{ _("Logout") }}</span>
-        <i class="fa fa-sign-out"></i>
-      </a>
-      {% endif %}
+      <div class="sidebar-bottom">
+        <a href="{{ web_home_url }}" class="btn btn-icon home-btn px-2" title="Quay lại trang chủ web người dùng">
+          <i class="fa-solid fa-house me-2"></i>
+          <span>Về trang chủ</span>
+        </a>
+        {% if admin.authentication_backend %}
+        <a href="{{ request.url_for('admin:logout') }}" class="btn btn-secondary btn-icon logout-btn px-2">
+          <span class="me-2">{{ _("Logout") }}</span>
+          <i class="fa fa-sign-out"></i>
+        </a>
+        {% endif %}
+      </div>
     </div>
   </aside>
   <div class="page-wrapper">
@@ -137,6 +244,13 @@
     </div>
     <div class="page-body flex-grow-1">
       <div class="container-fluid">
+        {% set admin_notice = request.session.pop('admin_notice', None) if request.session is defined else None %}
+        {% if admin_notice %}
+        <div class="alert alert-success alert-dismissible mb-3" role="alert">
+          <i class="fa-solid fa-circle-check me-1"></i>{{ admin_notice }}
+          <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Đóng"></button>
+        </div>
+        {% endif %}
         <div class="row row-deck row-cards">
           {% block content %} {% endblock %}
           {% block flash %}
@@ -150,4 +264,65 @@
     </div>
   </div>
 </div>
+<script>
+(function () {
+  // Thu gọn / mở rộng thanh menu bên trái; nhớ lựa chọn trong trình duyệt
+  var KEY = "cinematch_admin_sidebar_collapsed";
+  var wrapper = document.getElementById("adminWrapper");
+  var btn = document.getElementById("sidebarCollapseBtn");
+  if (!wrapper || !btn) return;
+  function apply(collapsed) {
+    wrapper.classList.toggle("sidebar-collapsed", collapsed);
+    var label = collapsed ? "Mở rộng thanh menu" : "Thu gọn thanh menu";
+    btn.setAttribute("aria-expanded", String(!collapsed));
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.innerHTML = collapsed
+      ? '<i class="fa-solid fa-angles-right"></i>'
+      : '<i class="fa-solid fa-angles-left"></i>';
+  }
+  var saved = false;
+  try { saved = window.localStorage.getItem(KEY) === "1"; } catch (e) {}
+  apply(saved);
+  btn.addEventListener("click", function () {
+    var next = !wrapper.classList.contains("sidebar-collapsed");
+    apply(next);
+    try { window.localStorage.setItem(KEY, next ? "1" : "0"); } catch (e) {}
+  });
+})();
+document.addEventListener("DOMContentLoaded", function () {
+  // Khi thu gọn, rê chuột vào biểu tượng sẽ hiện tên mục
+  document.querySelectorAll(".navbar-vertical .nav-link").forEach(function (link) {
+    if (link.title) return;
+    var titleEl = link.querySelector(".nav-link-title");
+    if (titleEl) link.title = titleEl.textContent.trim();
+  });
+  document.querySelectorAll('form input[type="password"]').forEach(function (input) {
+    if (input.dataset.pwdToggle === "1") return;
+    input.dataset.pwdToggle = "1";
+    var wrap = document.createElement("div");
+    wrap.className = "pwd-wrap";
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    input.classList.add("pwd-input");
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "pwd-toggle";
+    btn.title = "Hiện mật khẩu";
+    btn.setAttribute("aria-label", "Hiện mật khẩu");
+    btn.innerHTML = '<i class="fa-solid fa-eye"></i>';
+    wrap.appendChild(btn);
+    btn.addEventListener("click", function () {
+      var show = input.type === "password";
+      input.type = show ? "text" : "password";
+      var label = show ? "Ẩn mật khẩu" : "Hiện mật khẩu";
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+      btn.innerHTML = show
+        ? '<i class="fa-solid fa-eye-slash"></i>'
+        : '<i class="fa-solid fa-eye"></i>';
+    });
+  });
+});
+</script>
 {% endblock %}

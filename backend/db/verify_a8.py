@@ -10,14 +10,15 @@ Script dùng:
 - một bản sao tạm của `models/tfidf.pkl` (không sửa file thật).
 
 Các nhóm kiểm tra:
-1. Thiếu cấu hình ADMIN_* -> `/admin/movie/list`, `/admin/user/list`,
-   `POST /admin/login` đều trả 403.
-2. Có cấu hình -> sai mật khẩu bị từ chối, đúng mật khẩu đăng nhập được.
+1. Khởi động tự tạo admin (mật khẩu băm) khi CSDL tạm còn trống; chưa đăng nhập
+   -> chuyển về `/admin/login`.
+2. Sai mật khẩu bị từ chối, đúng mật khẩu đăng nhập được.
 3. Tạo phim qua form `/admin/movie/create` -> lưu DB và hook cập nhật TF-IDF.
 4. `similar(1, k=10)` có chứa phim vừa tạo.
 5. Sửa phim qua form `/admin/movie/edit/{pk}` -> chỉ mục TF-IDF cập nhật theo.
 6. Xoá phim qua `DELETE /admin/movie/delete?pks=...` -> mất khỏi DB và chỉ mục.
 7. Tạo/xem người dùng -> không lộ `hashed_password` ở danh sách, chi tiết, form.
+   Luật admin cuối cùng: chặn xoá, hạ vai trò, khoá; có admin thứ hai thì cho phép.
 8. `models/tfidf.pkl` thật và các file trong `ml/data/` không đổi.
 """
 
@@ -73,10 +74,10 @@ _DATA_BEFORE = _data_snapshot()
 from backend.db import database  # noqa: E402
 
 database._load_dotenv_once()
-for _key in ("ADMIN_USERNAME", "ADMIN_PASSWORD", "ADMIN_SECRET_KEY"):
-    os.environ.pop(_key, None)
-
-# Đặt tạm secret để setup_admin tạo SessionMiddleware ổn định (sẽ bỏ trước khi test).
+# Tài khoản admin đầu tiên được tự tạo lúc khởi động từ hai biến này (chỉ dùng một lần).
+os.environ["ADMIN_USERNAME"] = "admin_verify_a8"
+os.environ["ADMIN_PASSWORD"] = "mat_khau_verify_a8"
+# Khoá ký cookie phiên tạm cho test.
 os.environ["ADMIN_SECRET_KEY"] = "verify_a8_secret_key_tam_khong_dung_that"
 
 # Chỉ mục TF-IDF dùng bản sao tạm, không bao giờ ghi ra models/tfidf.pkl thật.
@@ -86,8 +87,9 @@ content.DEFAULT_ARTIFACT_PATH = _TMP_TFIDF
 content._INDEX = None
 
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import inspect  # noqa: E402
+from sqlalchemy import inspect, select  # noqa: E402
 
+from backend.auth.security import hash_password  # noqa: E402
 from backend.db.database import Base, get_engine, get_session_factory  # noqa: E402
 from backend.db.models import Movie, User  # noqa: E402
 from backend.main import app  # noqa: E402
@@ -129,24 +131,34 @@ def _cleanup() -> None:
 def run() -> None:
     admin_user = "admin_verify_a8"
     admin_pass = "mat_khau_verify_a8"
-    admin_secret = "secret_verify_a8_0123456789"
 
-    print("\n=== 1. Thiếu cấu hình ADMIN_* -> chặn truy cập ===")
+    print("\n=== 1. Khởi động tự tạo admin & bảo vệ truy cập ===")
     with TestClient(app) as client:
-        # Lúc này os.environ không có ADMIN_* -> mọi endpoint quản trị bị chặn
-        for _k in ("ADMIN_USERNAME", "ADMIN_PASSWORD", "ADMIN_SECRET_KEY"):
-            os.environ.pop(_k, None)
+        db = get_session_factory()()
+        try:
+            admins = db.scalars(
+                select(User).where(User.role == "admin", User.is_active.is_(True))
+            ).all()
+            check(
+                len(admins) == 1 and admins[0].username == admin_user,
+                "CSDL trống -> khởi động tự tạo đúng 1 quản trị viên",
+            )
+            check(
+                bool(admins[0].hashed_password)
+                and admins[0].hashed_password.startswith("$2")
+                and admins[0].hashed_password != admin_pass,
+                "Mật khẩu admin lưu dạng băm bcrypt, không lưu chữ thường",
+            )
+            admin_id = int(admins[0].user_id)
+        finally:
+            db.close()
 
         r = client.get("/admin/movie/list", follow_redirects=False)
-        check(r.status_code == 403, f"GET /admin/movie/list khi thiếu cấu hình -> {r.status_code} (kỳ vọng 403)")
+        check(r.status_code in (302, 303, 307) and "/admin/login" in r.headers.get("location", ""),
+              f"Chưa đăng nhập: GET /admin/movie/list -> chuyển về /admin/login ({r.status_code})")
         r = client.get("/admin/user/list", follow_redirects=False)
-        check(r.status_code == 403, f"GET /admin/user/list khi thiếu cấu hình -> {r.status_code} (kỳ vọng 403)")
-        r = client.post(
-            "/admin/login",
-            data={"username": admin_user, "password": admin_pass},
-            follow_redirects=False,
-        )
-        check(r.status_code == 403, f"POST /admin/login khi thiếu cấu hình -> {r.status_code} (kỳ vọng 403)")
+        check(r.status_code in (302, 303, 307) and "/admin/login" in r.headers.get("location", ""),
+              f"Chưa đăng nhập: GET /admin/user/list -> chuyển về /admin/login ({r.status_code})")
 
         tables = set(inspect(get_engine()).get_table_names())
         check(
@@ -155,10 +167,6 @@ def run() -> None:
         )
 
         print("\n=== 2. Đăng nhập quản trị ===")
-        os.environ["ADMIN_USERNAME"] = admin_user
-        os.environ["ADMIN_PASSWORD"] = admin_pass
-        os.environ["ADMIN_SECRET_KEY"] = admin_secret
-
         r = client.post(
             "/admin/login",
             data={"username": admin_user, "password": "sai_mat_khau"},
@@ -314,6 +322,8 @@ def run() -> None:
                 "full_name": "User Verify A8",
                 "role": "user",
                 "is_active": "y",
+                "password": "mat_khau_user_a8",
+                "password_confirm": "mat_khau_user_a8",
             },
             follow_redirects=False,
         )
@@ -351,6 +361,70 @@ def run() -> None:
         try:
             kept = db.get(User, user_id)
             check(kept is not None and kept.hashed_password == secret_hash, "Hash mật khẩu trong CSDL giữ nguyên")
+        finally:
+            db.close()
+
+        print("\n=== 7b. Luật: luôn còn ít nhất 1 quản trị viên hoạt động ===")
+        r = client.post(
+            f"/admin/user/edit/{admin_id}",
+            data={"username": admin_user, "email": "", "full_name": "", "role": "user",
+                  "is_active": "y", "password": ""},
+            follow_redirects=False,
+        )
+        db = get_session_factory()()
+        try:
+            current = db.get(User, admin_id)
+            check(current is not None and current.role == "admin", "Chặn hạ vai trò admin cuối cùng")
+        finally:
+            db.close()
+        check("quản trị viên cuối cùng" in r.text, "Hạ vai trò admin cuối cùng -> báo lỗi tiếng Việt trên form")
+
+        r = client.post(
+            f"/admin/user/edit/{admin_id}",
+            data={"username": admin_user, "email": "", "full_name": "", "role": "admin",
+                  "password": ""},
+            follow_redirects=False,
+        )
+        db = get_session_factory()()
+        try:
+            current = db.get(User, admin_id)
+            check(current is not None and bool(current.is_active), "Chặn khoá admin cuối cùng")
+        finally:
+            db.close()
+        check("quản trị viên cuối cùng" in r.text, "Khoá admin cuối cùng -> báo lỗi tiếng Việt trên form")
+
+        r = client.request("DELETE", f"/admin/user/delete?pks={admin_id}", follow_redirects=False)
+        db = get_session_factory()()
+        try:
+            current = db.get(User, admin_id)
+            check(current is not None, "Chặn xoá admin cuối cùng")
+            second = User(
+                username="admin_verify_a8_2",
+                hashed_password=hash_password("mat_khau_admin_2"),
+                role="admin",
+                is_active=True,
+            )
+            db.add(second)
+            db.commit()
+        finally:
+            db.close()
+
+        r = client.post(
+            f"/admin/user/edit/{admin_id}",
+            data={"username": admin_user, "email": "", "full_name": "", "role": "user",
+                  "is_active": "y", "password": ""},
+            follow_redirects=False,
+        )
+        db = get_session_factory()()
+        try:
+            demoted = db.get(User, admin_id)
+            remaining = db.scalars(
+                select(User).where(User.role == "admin", User.is_active.is_(True))
+            ).all()
+            check(
+                demoted is not None and demoted.role == "user" and len(remaining) == 1,
+                "Có admin thứ hai -> được phép hạ vai trò, vẫn còn 1 admin hoạt động",
+            )
         finally:
             db.close()
 

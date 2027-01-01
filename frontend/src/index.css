@@ -89,6 +89,7 @@ select {
 }
 
 .nf-navbar-inner {
+  position: relative;
   max-width: 1440px;
   height: 100%;
   margin: 0 auto;
@@ -96,6 +97,38 @@ select {
   display: flex;
   align-items: center;
   gap: 24px;
+}
+
+.nf-nav-collapse {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Nút thu vào / mở ra thanh điều hướng */
+.nf-nav-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.nf-nav-toggle:hover,
+.nf-nav-toggle:focus-visible {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.45);
+  outline: none;
 }
 
 .nf-wordmark {
@@ -111,7 +144,7 @@ select {
 .nf-nav-links {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 24px;
 }
 
 .nf-nav-link {
@@ -136,6 +169,7 @@ select {
   display: flex;
   align-items: center;
   gap: 14px;
+  min-width: 0;
 }
 
 .nf-search-form {
@@ -145,7 +179,7 @@ select {
 }
 
 .nf-search-form input {
-  width: 220px;
+  width: clamp(150px, 17vw, 240px);
   background: rgba(0, 0, 0, 0.65);
   border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 4px;
@@ -157,7 +191,7 @@ select {
 }
 
 .nf-search-form input:focus {
-  width: 280px;
+  width: clamp(180px, 22vw, 300px);
   border-color: #ffffff;
   background: rgba(0, 0, 0, 0.9);
 }
@@ -844,18 +878,67 @@ select {
   .nf-chat-layout {
     grid-template-columns: 1fr;
   }
-  .nf-nav-links {
+  .nf-navbar-inner {
     gap: 12px;
+    padding: 0 4%;
   }
-  .nf-search-form input {
-    width: 150px;
+  .nf-wordmark {
+    font-size: 1.65rem;
   }
-}
-
-@media (max-width: 720px) {
-  .nf-search-form,
-  .nf-status-pill {
+  .nf-nav-toggle {
+    display: inline-flex;
+    margin-left: auto;
+  }
+  /* Thanh điều hướng thu gọn thành bảng thả xuống, bấm nút để mở ra */
+  .nf-nav-collapse {
     display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 10px 4% 16px;
+    background: #141414;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 18px 32px rgba(0, 0, 0, 0.6);
+  }
+  .nf-nav-collapse.open {
+    display: flex;
+  }
+  .nf-nav-links {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
+  .nf-nav-link {
+    padding: 11px 12px;
+    border-radius: 4px;
+    font-size: 0.92rem;
+  }
+  .nf-nav-link:hover {
+    background: rgba(255, 255, 255, 0.07);
+  }
+  .nf-nav-link.active {
+    background: rgba(229, 9, 20, 0.16);
+  }
+  .nf-nav-right {
+    margin-left: 0;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .nf-search-form {
+    flex: 1 1 100%;
+  }
+  .nf-search-form input,
+  .nf-search-form input:focus {
+    width: 100%;
+  }
+  .nf-avatar-btn,
+  .nf-nav-right .nf-btn {
+    margin-left: auto;
   }
 }
 

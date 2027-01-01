@@ -45,6 +45,10 @@ export function UserSessionProvider({ children }) {
     }
   }, [state]);
 
+  const refreshBackendStatus = useCallback(() => {
+    checkBackendHealth().then((res) => setBackendStatus(res));
+  }, []);
+
   useEffect(() => {
     let active = true;
     checkBackendHealth().then((res) => {
@@ -575,6 +579,7 @@ export function UserSessionProvider({ children }) {
     ...state,
     catalogMovies,
     backendStatus,
+    backendRefresh: refreshBackendStatus,
     toasts,
     profileAnalytics,
     showToast,

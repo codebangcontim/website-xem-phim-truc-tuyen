@@ -4,8 +4,13 @@ Khu quản trị CRUD phim và người dùng bằng SQLAdmin (Task A8 - Trụ c
 - Gắn vào FastAPI tại `/admin` bằng `setup_admin(app)` (gọi trong `backend/main.py`).
 - Dùng chung engine/session với phần còn lại của backend (`backend/db/database.py`),
   nên chạy được cả SQLite lẫn PostgreSQL theo `DATABASE_URL` trong `.env`.
-- Đăng nhập quản trị đọc `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_SECRET_KEY`
-  từ `.env`. Thiếu cấu hình thì mọi truy cập `/admin` bị chặn (403).
+- Đăng nhập quản trị dùng tài khoản trong bảng `users` có `role = 'admin'`, mật khẩu
+  băm bcrypt (`hashed_password`) và `is_active = True`. Không cần cấu hình
+  `ADMIN_USERNAME` / `ADMIN_PASSWORD` trong `.env` nữa. Khi khởi động, nếu CSDL chưa
+  có admin đang hoạt động thì `backend/db/admin_bootstrap.py` tự tạo một tài khoản.
+- Luật bảo vệ: không cho xoá, hạ vai trò hoặc khoá quản trị viên hoạt động cuối cùng.
+- Khoá ký cookie phiên lấy từ `ADMIN_SECRET_KEY` (nếu có), sau đó `JWT_SECRET_KEY`,
+  cuối cùng mới sinh ngẫu nhiên.
 - Sau khi lưu/sửa/xoá phim, hook `after_model_change` / `after_model_delete`
   cập nhật chỉ mục TF-IDF (`models/tfidf.pkl`) ngay lập tức. Lỗi ở bước này chỉ
   ghi log, không làm hỏng transaction CSDL chính. KHÔNG huấn luyện lại SVD/LightGBM.
@@ -16,10 +21,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import secrets
 import threading
 import time
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -27,14 +34,16 @@ from fastapi import FastAPI
 from jinja2 import ChoiceLoader, FileSystemLoader
 from sqladmin import Admin, BaseView, ModelView, expose
 from sqladmin.authentication import AuthenticationBackend
+from sqladmin.exceptions import ModelValidationError
 from sqladmin.filters import BooleanFilter, OperationColumnFilter, StaticValuesFilter
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import case, delete, func, select, update
 from starlette.datastructures import URL
 from starlette.requests import Request
+from markupsafe import Markup, escape
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
-from wtforms import FloatField, PasswordField
+from wtforms import FloatField, PasswordField, SelectField, SelectMultipleField, StringField
 
-from backend.auth.security import hash_password
+from backend.auth.security import hash_password, verify_password
 
 from backend.db import database
 from backend.db.database import get_engine, get_session_factory
@@ -49,23 +58,59 @@ ADMIN_TEMPLATES_DIR = Path(__file__).resolve().parent / "admin_templates"
 # ---------------------------------------------------------------------------
 # Xác thực quản trị
 # ---------------------------------------------------------------------------
-def _admin_credentials() -> tuple[str, str, str]:
-    """Đọc bộ ba biến môi trường quản trị (đã nạp `.env` một lần)."""
+def _admin_session_secret() -> str:
+    """Khoá ký cookie phiên `/admin`: ưu tiên ADMIN_SECRET_KEY, rồi JWT_SECRET_KEY."""
     database._load_dotenv_once()
-    return (
-        os.getenv("ADMIN_USERNAME", "").strip(),
-        os.getenv("ADMIN_PASSWORD", "").strip(),
-        os.getenv("ADMIN_SECRET_KEY", "").strip(),
+    for key in ("ADMIN_SECRET_KEY", "JWT_SECRET_KEY"):
+        value = os.getenv(key, "").strip()
+        if value:
+            return value
+    logger.warning(
+        "A8: Chưa có ADMIN_SECRET_KEY/JWT_SECRET_KEY - dùng khoá phiên tạm; "
+        "đăng nhập lại sau khi khởi động lại server."
     )
+    return secrets.token_urlsafe(32)
 
 
-def _configuration_missing() -> Response:
-    """Phản hồi 403 khi thiếu cấu hình quản trị (không mở `/admin` tự do)."""
-    return PlainTextResponse(
-        "Khu quản trị chưa được cấu hình. "
-        "Đặt ADMIN_USERNAME, ADMIN_PASSWORD, ADMIN_SECRET_KEY trong .env rồi khởi động lại.",
-        status_code=403,
+def _find_active_admin(username: str) -> User | None:
+    """Tìm tài khoản quản trị đang hoạt động theo tên đăng nhập."""
+    db_session = get_session_factory()()
+    try:
+        user = db_session.scalars(select(User).where(User.username == username)).first()
+        if user is None or user.role != "admin" or not bool(user.is_active):
+            return None
+        return user
+    finally:
+        db_session.close()
+
+
+def _current_admin_username(request: Request) -> str:
+    """Tên quản trị viên đang đăng nhập (lấy từ phiên)."""
+    try:
+        name = request.session.get("admin_username")
+        if name:
+            return str(name)
+    except Exception:
+        pass
+    return "admin"
+
+
+def _active_admin_count(db_session, exclude_user_id: int | None = None) -> int:
+    """Số quản trị viên đang hoạt động, có thể trừ một tài khoản đang xét."""
+    stmt = (
+        select(func.count())
+        .select_from(User)
+        .where(User.role == "admin", User.is_active.is_(True))
     )
+    if exclude_user_id is not None:
+        stmt = stmt.where(User.user_id != exclude_user_id)
+    return int(db_session.scalar(stmt) or 0)
+
+
+LAST_ADMIN_MESSAGE = "Không thể xoá quản trị viên cuối cùng của hệ thống."
+LAST_ADMIN_ROLE_MESSAGE = (
+    "Không thể hạ vai trò hoặc khoá quản trị viên cuối cùng của hệ thống."
+)
 
 
 # Giới hạn đăng nhập sai liên tiếp cho /admin/login (trong bộ nhớ, theo IP + username)
@@ -82,19 +127,15 @@ def reset_admin_login_rate_limit() -> None:
 
 
 class AdminAuth(AuthenticationBackend):
-    """Đăng nhập `/admin` bằng tài khoản đặt trong `.env`; có rate-limit khi sai liên tiếp."""
+    """Đăng nhập `/admin` bằng tài khoản `role='admin'` trong bảng `users`."""
 
     async def login(self, request: Request) -> Response | bool:
-        username, password, secret_key = _admin_credentials()
-        if not username or not password or not secret_key:
-            return _configuration_missing()
-
         form = await request.form()
-        given_username = str(form.get("username") or "")
+        given_username = str(form.get("username") or "").strip()
         given_password = str(form.get("password") or "")
 
         client_ip = request.client.host if request.client else "unknown"
-        rate_key = (client_ip, given_username.strip().lower())
+        rate_key = (client_ip, given_username.lower())
         now = time.monotonic()
         with _LOGIN_FAILURES_LOCK:
             record = _LOGIN_FAILURES.get(rate_key)
@@ -108,13 +149,15 @@ class AdminAuth(AuthenticationBackend):
             if record and record["locked_until"] and record["locked_until"] <= now:
                 _LOGIN_FAILURES.pop(rate_key, None)
 
-        # So sánh hằng thời gian cho cả hai trường; luôn so sánh đủ 2 lần
-        user_ok = secrets.compare_digest(given_username.encode("utf-8"), username.encode("utf-8"))
-        pass_ok = secrets.compare_digest(given_password.encode("utf-8"), password.encode("utf-8"))
-        if user_ok and pass_ok:
+        user = _find_active_admin(given_username)
+        password_ok = bool(user is not None and user.hashed_password) and verify_password(
+            given_password, user.hashed_password or ""
+        )
+        if user is not None and password_ok:
             with _LOGIN_FAILURES_LOCK:
                 _LOGIN_FAILURES.pop(rate_key, None)
-            request.session["admin_user"] = username
+            request.session["admin_user_id"] = int(user.user_id)
+            request.session["admin_username"] = user.username
             return True
 
         with _LOGIN_FAILURES_LOCK:
@@ -130,17 +173,19 @@ class AdminAuth(AuthenticationBackend):
         return True
 
     async def authenticate(self, request: Request) -> Response | bool:
-        username, password, secret_key = _admin_credentials()
-        # Thiếu bất kỳ biến nào -> chặn toàn bộ, kể cả khi đã có cookie cũ
-        if not username or not password or not secret_key:
-            return _configuration_missing()
-
-        session_user = request.session.get("admin_user")
-        if not session_user:
+        user_id = request.session.get("admin_user_id")
+        if not user_id:
             return False
-        return secrets.compare_digest(
-            str(session_user).encode("utf-8"), username.encode("utf-8")
-        )
+        db_session = get_session_factory()()
+        try:
+            user = db_session.get(User, int(user_id))
+            if user is None or user.role != "admin" or not bool(user.is_active):
+                return False
+            return True
+        except Exception:
+            return False
+        finally:
+            db_session.close()
 
 
 # ---------------------------------------------------------------------------
@@ -163,6 +208,34 @@ def _clean_int(value: object) -> int | None:
         return None
 
 
+def _normalize_youtube_id(value: object) -> str | None:
+    """Nhận link YouTube hoặc mã video, trả về mã video 11 ký tự; rỗng/không hợp lệ -> None."""
+    from urllib.parse import parse_qs, urlparse
+
+    text = _clean_text(value)
+    if not text:
+        return None
+
+    parsed = urlparse(text if "://" in text else f"https://{text}")
+    host = (parsed.netloc or "").lower()
+    if host.endswith("youtu.be"):
+        candidate = parsed.path.lstrip("/").split("/")[0]
+        if re.fullmatch(r"[A-Za-z0-9_-]{11}", candidate):
+            return candidate
+    if "youtube.com" in host or "youtube-nocookie.com" in host:
+        if parsed.path.startswith(("/embed/", "/shorts/", "/live/", "/v/")):
+            candidate = parsed.path.split("/")[2] if len(parsed.path.split("/")) > 2 else ""
+            if re.fullmatch(r"[A-Za-z0-9_-]{11}", candidate):
+                return candidate
+        candidate = (parse_qs(parsed.query).get("v") or [""])[0]
+        if re.fullmatch(r"[A-Za-z0-9_-]{11}", candidate):
+            return candidate
+
+    if re.fullmatch(r"[A-Za-z0-9_-]{11}", text):
+        return text
+    return None
+
+
 def _movie_to_dict(movie: Movie) -> dict[str, object]:
     """Chuyển ORM `Movie` thành dict đúng các trường `ml/content.py` cần."""
     return {
@@ -182,6 +255,187 @@ def _movie_to_dict(movie: Movie) -> dict[str, object]:
 def _format_text(value: object) -> str:
     """Hiển thị an toàn trong bảng quản trị (tránh chữ `None`)."""
     return _clean_text(value)
+
+
+def _mask_email(value: object) -> str:
+    """Che bớt email ở danh sách người dùng (CSDL vẫn lưu nguyên vẹn)."""
+    text = _clean_text(value)
+    if not text:
+        return ""
+    if "@" in text:
+        local, domain = text.split("@", 1)
+        keep = local[:3] if len(local) > 3 else local[:1]
+        return f"{keep}***@{domain}"
+    return f"{text[:2]}***" if len(text) > 2 else "***"
+
+
+def _mask_full_name(value: object) -> str:
+    """Che bớt họ tên ở danh sách người dùng: giữ chữ đầu, phần sau thay bằng ***."""
+    text = _clean_text(value)
+    if not text:
+        return ""
+    parts = text.split()
+    if len(parts) == 1:
+        first = parts[0]
+        return f"{first[:2]}***" if len(first) > 2 else "***"
+    return f"{parts[0]} ***"
+
+
+# Thể loại chuẩn hiển thị trong biểu mẫu thêm/sửa phim (nhãn tiếng Việt)
+_FORM_GENRE_CODES: list[str] = [
+    "Action",
+    "Adventure",
+    "Animation",
+    "Children",
+    "Comedy",
+    "Crime",
+    "Documentary",
+    "Drama",
+    "Family",
+    "Fantasy",
+    "Film-Noir",
+    "History",
+    "Horror",
+    "IMAX",
+    "Music",
+    "Musical",
+    "Mystery",
+    "Romance",
+    "Sci-Fi",
+    "Thriller",
+    "TV Movie",
+    "War",
+    "Western",
+]
+
+
+def _genre_choices() -> list[tuple[str, str]]:
+    """Lựa chọn thể loại cho ô tick: chuẩn (tiếng Việt) + thể loại mới đã có trong kho."""
+    choices: list[tuple[str, str]] = [
+        (code, GENRE_LABELS_VI.get(code, code)) for code in _FORM_GENRE_CODES
+    ]
+    known = {code.casefold() for code, _ in choices} | {
+        name.casefold() for name in GENRE_LABELS_VI
+    }
+    extras: set[str] = set()
+    try:
+        db_session = get_session_factory()()
+        try:
+            rows = db_session.scalars(
+                select(Movie.genres).where(Movie.genres.is_not(None)).distinct()
+            ).all()
+        finally:
+            db_session.close()
+        for raw in rows:
+            for part in str(raw or "").split("|"):
+                name = part.strip()
+                if name and name.casefold() not in known:
+                    extras.add(name)
+    except Exception:
+        logger.exception("Không đọc được danh sách thể loại hiện có trong CSDL")
+    for name in sorted(extras, key=lambda s: s.casefold()):
+        choices.append((name, name))
+    return choices
+
+
+def _canonical_genre_name(value: object) -> str:
+    """Đổi nhãn tiếng Việt / mã tiếng Anh về mã chuẩn; tên mới giữ nguyên."""
+    name = _clean_text(value)
+    if not name:
+        return ""
+    low = name.casefold()
+    for code in _FORM_GENRE_CODES:
+        if low == code.casefold() or low == GENRE_LABELS_VI.get(code, code).casefold():
+            return code
+    for code, label in GENRE_LABELS_VI.items():
+        if low == code.casefold() or low == label.casefold():
+            return code
+    return name
+
+
+class GenreCheckboxWidget:
+    """Vẽ ô tick chọn nhiều thể loại với nhãn tiếng Việt."""
+
+    def __call__(self, field, **kwargs):
+        selected = [str(v) for v in (field.data or [])]
+        choices = list(field.choices or [])
+        known = {str(value) for value, _ in choices}
+        for value in selected:
+            if value not in known:
+                choices.append((value, value))
+                known.add(value)
+        parts = ['<div style="display:flex;flex-wrap:wrap;gap:8px 18px;">']
+        for value, label in choices:
+            value_str = str(value)
+            checked = " checked" if value_str in selected else ""
+            parts.append(
+                '<label class="form-check form-check-inline" style="margin-right:0;">'
+                f'<input class="form-check-input" type="checkbox" name="{escape(field.name)}" '
+                f'value="{escape(value_str)}"{checked}> '
+                f'<span class="form-check-label">{escape(label)}</span></label>'
+            )
+        parts.append("</div>")
+        return Markup("".join(parts))
+
+
+class GenresCheckboxField(SelectMultipleField):
+    """Trường thể loại: nhận `Action|Drama` từ CSDL và trả về danh sách mã đã chọn."""
+
+    widget = GenreCheckboxWidget()
+
+    def __init__(self, label=None, validators=None, coerce=str, choices=None, **kwargs):
+        super().__init__(
+            label=label,
+            validators=validators,
+            coerce=coerce,
+            choices=choices or [],
+            validate_choice=False,
+            **kwargs,
+        )
+
+    def process_data(self, value):
+        if isinstance(value, str):
+            self.data = [p.strip() for p in value.split("|") if p.strip()]
+        elif value:
+            self.data = [str(v) for v in value]
+        else:
+            self.data = []
+
+    def process_formdata(self, valuelist):
+        items: list[str] = []
+        for raw in valuelist or []:
+            for part in str(raw).split("|"):
+                name = part.strip()
+                if name and name not in items:
+                    items.append(name)
+        self.data = items
+
+
+# Múi giờ Việt Nam (UTC+7) để hiển thị thời gian trên /admin
+VN_TZ = timezone(timedelta(hours=7))
+
+
+def _format_vn_time(value: datetime | None) -> str:
+    """Đổi thời gian UTC trong CSDL sang giờ Việt Nam, dạng `dd/mm/YYYY HH:MM`."""
+    if value is None:
+        return ""
+    if value.tzinfo is None:
+        # SQLite lưu mất timezone: coi giá trị là UTC
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(VN_TZ).strftime("%d/%m/%Y %H:%M")
+
+
+def _display_iso_time(value: object) -> str:
+    """Đổi chuỗi thời gian ISO (trạng thái huấn luyện) sang giờ Việt Nam để hiển thị."""
+    if not value:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return str(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(VN_TZ).strftime("%d/%m/%Y %H:%M")
 
 
 # Từ điển thể loại Anh -> Việt, CHỈ dùng lúc hiển thị trên `/admin`.
@@ -463,6 +717,7 @@ class MovieAdmin(ModelView, model=Movie):
         Movie.updated_at,
     ]
     column_searchable_list = [
+        Movie.movie_id,
         Movie.title,
         Movie.director,
         Movie.cast,
@@ -472,28 +727,21 @@ class MovieAdmin(ModelView, model=Movie):
     column_filters = [
         ViOperationFilter(
             Movie.title,
-            title="Tiêu đề",
-            icon="fa-solid fa-heading",
-            help_text="Tìm phim theo tên. Chọn 'Chứa' để tìm gần đúng, 'Bắt đầu bằng' / 'Kết thúc bằng' để tìm theo đầu hoặc cuối tên, 'Trùng khớp chính xác' để tìm đúng tên phim.",
-            operation_labels={"equals": "Trùng khớp chính xác"},
-            placeholder="Nhập tên phim (vd: Toy Story)",
+            title="Tên phim",
+            icon="fa-solid fa-film",
+            help_text="Tìm tên phim chứa cụm từ bạn nhập.",
+            operations=["contains", "equals", "starts_with"],
+            operation_labels={"contains": "Chứa", "equals": "Bằng chính xác", "starts_with": "Bắt đầu bằng"},
+            placeholder="Nhập tên phim",
         ),
         ViOperationFilter(
-            Movie.genres_all,
-            title="Thể loại",
-            icon="fa-solid fa-masks-theater",
-            help_text="Lọc phim theo thể loại. Nhập tên thể loại bằng tiếng Anh như trong dữ liệu (Horror, Action, Comedy...) để tìm phim có thể loại đó.",
-            operations=["contains"],
-            operation_labels={"contains": "Có thể loại này"},
-            placeholder="Nhập thể loại tiếng Anh (vd: Horror)",
-        ),
-        ViOperationFilter(
-            Movie.director,
-            title="Đạo diễn",
-            icon="fa-solid fa-video",
-            help_text="Lọc phim theo tên đạo diễn, ví dụ nhập 'Nolan' và chọn 'Chứa' để tìm gần đúng.",
-            operation_labels={"equals": "Trùng khớp chính xác"},
-            placeholder="Nhập tên đạo diễn (vd: Nolan)",
+            Movie.movie_id,
+            title="Mã phim",
+            icon="fa-solid fa-hashtag",
+            help_text="Nhập mã phim chính xác hoặc lọc theo khoảng mã phim.",
+            operations=["equals", "greater_than", "less_than"],
+            operation_labels={"equals": "Bằng mã", "greater_than": "Lớn hơn mã", "less_than": "Nhỏ hơn mã"},
+            placeholder="Nhập mã phim",
         ),
         ViOperationFilter(
             Movie.year,
@@ -518,6 +766,15 @@ class MovieAdmin(ModelView, model=Movie):
             help_text="Thời lượng phim tính bằng phút. Chọn 'Dài hơn' 120 để tìm phim dài hơn 2 giờ, 'Ngắn hơn' 90 để tìm phim ngắn.",
             operation_labels={"equals": "Bằng", "greater_than": "Dài hơn", "less_than": "Ngắn hơn"},
             placeholder="Nhập số phút (vd: 120)",
+        ),
+        ViOperationFilter(
+            Movie.genres_all,
+            title="Thể loại",
+            icon="fa-solid fa-tags",
+            help_text="Nhập mã thể loại tiếng Anh để lọc, ví dụ Family, Drama, Comedy hoặc Action.",
+            operations=["contains"],
+            operation_labels={"contains": "Có thể loại"},
+            placeholder="Nhập thể loại (vd: Family)",
         ),
         ViBooleanFilter(
             Movie.adult,
@@ -549,7 +806,78 @@ class MovieAdmin(ModelView, model=Movie):
         Movie.popularity: FloatField,
         Movie.vote_average: FloatField,
     }
-    form_excluded_columns = [Movie.created_at, Movie.updated_at]
+    # Biểu mẫu chỉ gồm các ô quản trị viên cần nhập, xếp theo nhóm ở create/edit.html.
+    # Các cột kỹ thuật (genres_all, tmdb_genres, tags_text, tmdb_matched) được tự xử lý.
+    form_columns = [
+        Movie.movie_id,
+        Movie.title,
+        Movie.year,
+        Movie.genres,
+        Movie.runtime,
+        Movie.vote_average,
+        Movie.adult,
+        Movie.overview,
+        Movie.director,
+        Movie.cast,
+        Movie.poster_path,
+        Movie.trailer_id,
+        Movie.keywords,
+        Movie.popularity,
+        Movie.vote_count,
+        Movie.tmdb_id,
+        Movie.imdb_id,
+    ]
+    # Gợi ý ngắn dưới từng ô trong biểu mẫu thêm/sửa phim
+    form_args = {
+        "movie_id": {
+            "description": "Tự động điền theo mã lớn nhất + 1, không cần nhập.",
+        },
+        "title": {
+            "description": "Tên phim hiển thị trên trang chủ và trang chi tiết.",
+        },
+        "year": {
+            "description": "Năm phát hành, ví dụ 2026.",
+        },
+        "runtime": {
+            "description": "Thời lượng tính bằng phút, ví dụ 120.",
+        },
+        "vote_average": {
+            "description": "Điểm trung bình từ 0 đến 10. Để trống sẽ hiển thị 4.0 khi chưa có đánh giá.",
+        },
+        "adult": {
+            "description": "Tick nếu là phim người lớn (18+); phim bị ẩn với tài khoản chưa cho phép.",
+        },
+        "cast": {
+            "description": "Nhiều diễn viên cách nhau bằng dấu phẩy.",
+        },
+        "poster_path": {
+            "description": (
+                "Dán link ảnh poster đầy đủ (https://...) hoặc đường dẫn TMDB dạng /abc.jpg. "
+                "Để trống: hệ thống tự tìm poster theo tên phim."
+            ),
+        },
+        "trailer_id": {
+            "description": (
+                "Dán link YouTube của trailer hoặc mã video 11 ký tự (ví dụ dQw4w9WgXcQ). "
+                "Để trống: trang phim chỉ có nút tìm trailer trên YouTube."
+            ),
+        },
+        "keywords": {
+            "description": "Từ khoá nội dung, cách nhau bằng dấu phẩy. Giúp gợi ý và tìm kiếm theo nội dung tốt hơn.",
+        },
+        "tmdb_id": {
+            "description": "Không bắt buộc. Nhập mã TMDB thì phim tự được đánh dấu 'Khớp TMDB'.",
+        },
+        "imdb_id": {
+            "description": "Không bắt buộc.",
+        },
+        "popularity": {
+            "description": "Không bắt buộc.",
+        },
+        "vote_count": {
+            "description": "Không bắt buộc.",
+        },
+    }
     # Thể loại chỉ dịch sang tiếng Việt lúc hiển thị (không sửa dữ liệu gốc)
     column_formatters = {
         Movie.genres: lambda m, a: _translate_genres(m.genres),
@@ -581,6 +909,7 @@ class MovieAdmin(ModelView, model=Movie):
         Movie.tmdb_id,
         Movie.imdb_id,
         Movie.poster_path,
+        Movie.trailer_id,
         Movie.created_at,
         Movie.updated_at,
     ]
@@ -605,8 +934,9 @@ class MovieAdmin(ModelView, model=Movie):
         Movie.tmdb_id: lambda m, a: "—" if m.tmdb_id is None else str(m.tmdb_id),
         Movie.imdb_id: lambda m, a: "—" if m.imdb_id is None else str(m.imdb_id),
         Movie.poster_path: lambda m, a: _format_text(m.poster_path) or "—",
-        Movie.created_at: lambda m, a: "" if m.created_at is None else m.created_at.strftime("%d/%m/%Y %H:%M"),
-        Movie.updated_at: lambda m, a: "" if m.updated_at is None else m.updated_at.strftime("%d/%m/%Y %H:%M"),
+        Movie.trailer_id: lambda m, a: _format_text(m.trailer_id) or "—",
+        Movie.created_at: lambda m, a: _format_vn_time(m.created_at),
+        Movie.updated_at: lambda m, a: _format_vn_time(m.updated_at),
     }
     column_labels = {
         "movie_id": "Mã phim",
@@ -624,6 +954,8 @@ class MovieAdmin(ModelView, model=Movie):
         "keywords": "Từ khoá",
         "tags_text": "Thẻ",
         "poster_path": "Đường dẫn ảnh",
+        "trailer_id": "Mã trailer YouTube",
+        "is_custom": "Phim thêm từ quản trị",
         "tmdb_id": "TMDB ID",
         "imdb_id": "IMDb ID",
         "tmdb_genres": "Thể loại TMDB",
@@ -632,6 +964,32 @@ class MovieAdmin(ModelView, model=Movie):
         "created_at": "Tạo lúc",
         "updated_at": "Cập nhật lúc",
     }
+
+    async def scaffold_form(self, rules=None):
+        """Ô thể loại dạng tick chọn tiếng Việt + ô thêm thể loại mới."""
+        base_form = await super().scaffold_form(rules)
+        genre_choices = _genre_choices()
+
+        class _MovieAdminForm(base_form):  # type: ignore[misc, valid-type]
+            genres = GenresCheckboxField(
+                label="Thể loại",
+                choices=genre_choices,
+                description=(
+                    "Chọn một hoặc nhiều thể loại (nhãn tiếng Việt, lưu mã gốc trong kho). "
+                    "Muốn thêm thể loại mới thì nhập ở ô bên dưới."
+                ),
+            )
+            new_genres = StringField(
+                "Thêm thể loại mới",
+                description=(
+                    "Nhập tên thể loại mới, cách nhau bằng dấu phẩy nếu thêm nhiều. "
+                    "Thể loại mới được lưu cùng các thể loại đã chọn và lần sau có sẵn để chọn."
+                ),
+                render_kw={"class": "form-control", "placeholder": "Ví dụ: Anime, Hài gia đình"},
+            )
+
+        _MovieAdminForm.__name__ = base_form.__name__
+        return _MovieAdminForm
 
     async def list_context(self, request: Request) -> dict[str, object]:
         return {
@@ -649,7 +1007,11 @@ class MovieAdmin(ModelView, model=Movie):
         back_query = urlencode(query_items)
         context: dict[str, object] = {
             "title": "Thêm phim mới",
-            "subtitle": "Nhập đầy đủ thông tin phim; mã phim được tự động điền tiếp theo mã lớn nhất hiện có (tính cả bản nháp). Lưu xong phim được thêm vào chỉ mục TF-IDF.",
+            "subtitle": (
+                "Nhập các thông tin chính của phim; mục không bắt buộc có thể để trống. "
+                "Mã phim tự điền theo mã lớn nhất + 1 (tính cả bản nháp). "
+                "Lưu xong phim được thêm vào kho, chỉ mục gợi ý và hiện ở hàng 'Phim mới thêm gần đây' trên trang chủ."
+            ),
             "next_movie_id": _next_movie_id(),
             "back_url": str(request.url_for("admin:list", identity="movie"))
             + (f"?{back_query}" if back_query else ""),
@@ -684,14 +1046,88 @@ class MovieAdmin(ModelView, model=Movie):
             old_id = getattr(model, "movie_id", None)
             if old_id is not None:
                 data["movie_id"] = int(old_id)
+        else:
+            # Mã phim nhập tay: phải là số nguyên dương và chưa tồn tại
+            try:
+                new_movie_id = int(data.get("movie_id"))
+            except (TypeError, ValueError):
+                raise ModelValidationError("Mã phim phải là số nguyên dương.")
+            if new_movie_id <= 0:
+                raise ModelValidationError("Mã phim phải là số nguyên dương.")
+            data["movie_id"] = new_movie_id
+            own_session = session is None
+            db_session = session or get_session_factory()()
+            try:
+                existed = db_session.scalar(
+                    select(Movie.movie_id).where(Movie.movie_id == new_movie_id)
+                )
+            finally:
+                if own_session:
+                    db_session.close()
+            if existed is not None:
+                raise ModelValidationError(
+                    f"Mã phim {new_movie_id} đã tồn tại trong kho. Hãy dùng mã khác."
+                )
 
-        # Đồng bộ thể loại khi một trong hai cột để trống
-        genres = _clean_text(data.get("genres"))
+        # Kiểm tra miền giá trị các cột số (tránh lưu điểm 99/10 hay thời lượng âm)
+        def _as_float(value: object) -> float | None:
+            if value is None or value == "":
+                return None
+            try:
+                return float(value)  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                return None
+
+        vote_average = _as_float(data.get("vote_average"))
+        if vote_average is not None and not (0.0 <= vote_average <= 10.0):
+            raise ModelValidationError("Điểm trung bình phải nằm trong khoảng 0 đến 10.")
+        runtime = _as_float(data.get("runtime"))
+        if runtime is not None and runtime <= 0:
+            raise ModelValidationError("Thời lượng phim phải là số phút lớn hơn 0.")
+        year = _clean_int(data.get("year"))
+        if data.get("year") not in (None, "") and year is not None and not (1888 <= year <= 2100):
+            raise ModelValidationError("Năm phát hành phải nằm trong khoảng 1888 đến 2100.")
+
+        # Thể loại: biểu mẫu chọn tick (dữ liệu dạng danh sách) + ô "Thêm thể loại mới".
+        # `genres_all` tự đồng bộ theo; sửa phim cũ mà không đổi thể loại thì giữ nguyên `genres_all` gốc.
+        raw_genres = data.get("genres")
+        new_genres_raw = data.pop("new_genres", None)
+        if isinstance(raw_genres, (list, tuple)):
+            picked = list(raw_genres)
+        else:
+            picked = _clean_text(raw_genres).split("|")
+        picked.extend(re.split(r"[,;|]", _clean_text(new_genres_raw)))
+        genre_list: list[str] = []
+        for item in picked:
+            name = _canonical_genre_name(item)
+            if name and name.casefold() not in {g.casefold() for g in genre_list}:
+                genre_list.append(name)
+        genres = "|".join(genre_list)
+        data["genres"] = genres or None
+
         genres_all = _clean_text(data.get("genres_all"))
-        if not genres and genres_all:
-            data["genres"] = genres_all
-        elif not genres_all and genres:
-            data["genres_all"] = genres
+        old_genres = _clean_text(getattr(model, "genres", ""))
+        old_genres_all = _clean_text(getattr(model, "genres_all", ""))
+        if genres_all:
+            if not genres:
+                data["genres"] = genres_all
+        elif is_created:
+            data["genres_all"] = genres or None
+        elif genres != old_genres:
+            data["genres_all"] = genres or old_genres_all or None
+
+        # 'Khớp TMDB' không có trong biểu mẫu: tự đánh dấu khi phim có TMDB ID
+        tmdb_id = _clean_int(data.get("tmdb_id"))
+        if is_created:
+            data["tmdb_matched"] = tmdb_id is not None
+        elif tmdb_id is not None and not getattr(model, "tmdb_matched", False):
+            data["tmdb_matched"] = True
+
+        # Chuẩn hoá link YouTube thành mã video; ô trống -> None
+        if "trailer_id" in data:
+            data["trailer_id"] = _normalize_youtube_id(data.get("trailer_id"))
+        if "poster_path" in data:
+            data["poster_path"] = _clean_text(data.get("poster_path")) or None
 
         data["updated_at"] = utc_now()
 
@@ -705,6 +1141,21 @@ class MovieAdmin(ModelView, model=Movie):
     ) -> None:
         """Đồng bộ chỉ mục TF-IDF sau khi CSDL đã commit (chỉ TF-IDF, không SVD/LightGBM)."""
         movie_id = getattr(model, "movie_id", None)
+        # Phim tạo mới từ /admin -> đánh dấu là phim mới thêm (hiện trên trang chủ)
+        if is_created and movie_id is not None:
+            try:
+                db_session = get_session_factory()()
+                try:
+                    db_session.execute(
+                        update(Movie)
+                        .where(Movie.movie_id == int(movie_id))
+                        .values(is_custom=True)
+                    )
+                    db_session.commit()
+                finally:
+                    db_session.close()
+            except Exception:
+                logger.exception("A8: Không đánh dấu được phim mới movie_id=%s", movie_id)
         try:
             movie = _movie_to_dict(model)
             from ml.content import add_or_update_movie
@@ -719,6 +1170,9 @@ class MovieAdmin(ModelView, model=Movie):
         except Exception:
             # CSDL đã lưu xong; lỗi chỉ mục không được làm hỏng transaction chính
             logger.exception("A8: Lỗi cập nhật chỉ mục TF-IDF cho movie_id=%s", movie_id)
+
+        # Nạp lại kho phim trong bộ khuyến nghị để phim mới/sửa có hiệu lực ngay
+        _reload_recommendation_catalog(movie_id)
 
         # Lưu thật thành công -> xoá bản nháp tương ứng (nếu có)
         if movie_id is not None:
@@ -775,6 +1229,9 @@ class MovieAdmin(ModelView, model=Movie):
         except Exception:
             logger.exception("A8: Lỗi xoá phim movie_id=%s khỏi chỉ mục TF-IDF", movie_id)
 
+        # Nạp lại kho phim trong bộ khuyến nghị để phim đã xoá không còn được gợi ý
+        _reload_recommendation_catalog(movie_id)
+
 
 # ---------------------------------------------------------------------------
 # ModelView: Người dùng
@@ -822,6 +1279,18 @@ class UserAdmin(ModelView, model=User):
     ]
     column_sortable_list = [User.user_id, User.username, User.email, User.created_at]
     column_default_sort = [(User.user_id, True)]
+    # Danh sách: che bớt email và họ tên (dữ liệu trong CSDL giữ nguyên đầy đủ)
+    column_formatters = {
+        User.created_at: lambda u, a: _format_vn_time(u.created_at),
+        User.updated_at: lambda u, a: _format_vn_time(u.updated_at),
+        User.email: lambda u, a: _mask_email(u.email),
+        User.full_name: lambda u, a: _mask_full_name(u.full_name),
+    }
+    # Chi tiết và biểu mẫu sửa: hiển thị đầy đủ để quản trị viên xem và chỉnh sửa
+    column_formatters_detail = {
+        User.created_at: lambda u, a: _format_vn_time(u.created_at),
+        User.updated_at: lambda u, a: _format_vn_time(u.updated_at),
+    }
 
     # Không hiện hash mật khẩu ở danh sách, chi tiết, nhập/xuất dữ liệu
     column_details_list = [
@@ -849,13 +1318,31 @@ class UserAdmin(ModelView, model=User):
     }
 
     async def scaffold_form(self, rules=None):
-        """Thêm trường `password` (không map cột DB) vào form tạo/sửa người dùng."""
+        """Thêm ô mật khẩu và ô nhập lại mật khẩu (không map cột DB) vào form."""
         base_form = await super().scaffold_form(rules)
         if hasattr(base_form, "password"):
             return base_form
 
         class _UserAdminForm(base_form):  # type: ignore[misc, valid-type]
-            password = PasswordField("Mật khẩu mới")
+            role = SelectField(
+                "Vai trò",
+                choices=[("user", "Người dùng"), ("admin", "Quản trị viên")],
+                description="Chỉ có hai vai trò hợp lệ: 'user' (người dùng thường) hoặc 'admin' (quản trị viên).",
+                render_kw={"class": "form-select"},
+            )
+            password = PasswordField(
+                "Mật khẩu",
+                description=(
+                    "Bắt buộc khi thêm tài khoản mới. Khi sửa, chỉ nhập nếu muốn đổi mật khẩu; "
+                    "để trống cả hai ô để giữ nguyên. Tối thiểu 6 ký tự."
+                ),
+                render_kw={"class": "form-control", "autocomplete": "new-password"},
+            )
+            password_confirm = PasswordField(
+                "Nhập lại mật khẩu",
+                description="Nhập lại đúng mật khẩu vừa điền để tránh gõ nhầm.",
+                render_kw={"class": "form-control", "autocomplete": "new-password"},
+            )
 
         _UserAdminForm.__name__ = base_form.__name__
         return _UserAdminForm
@@ -863,19 +1350,27 @@ class UserAdmin(ModelView, model=User):
     async def list_context(self, request: Request) -> dict[str, object]:
         return {
             "title": "Danh sách người dùng",
-            "subtitle": "Quản lý tài khoản ứng dụng: vai trò và trạng thái hoạt động. Mật khẩu băm không hiển thị.",
+            "subtitle": (
+                "Quản lý tài khoản: vai trò, trạng thái hoạt động, đặt lại mật khẩu. "
+                "Email và họ tên được che bớt ở danh sách; dữ liệu trong CSDL giữ nguyên, xem đầy đủ ở trang chi tiết hoặc sửa. "
+                "Hệ thống luôn giữ ít nhất một quản trị viên đang hoạt động: không thể xoá, "
+                "khoá hay hạ vai trò quản trị viên cuối cùng. Mật khẩu chỉ lưu dạng băm, không hiển thị."
+            ),
         }
 
     async def create_context(self, request: Request) -> dict[str, object]:
         return {
             "title": "Thêm người dùng",
-            "subtitle": "Tạo tài khoản người dùng mới. Mật khẩu băm không nhập ở biểu mẫu này.",
+            "subtitle": "Tạo tài khoản mới. Mật khẩu là bắt buộc, tối thiểu 6 ký tự. Mật khẩu đã lưu không hiển thị.",
         }
 
     async def edit_context(self, request: Request) -> dict[str, object]:
         return {
             "title": "Sửa người dùng",
-            "subtitle": "Sửa thông tin tài khoản. Không hiển thị hay sửa mật khẩu băm.",
+            "subtitle": (
+                "Sửa thông tin tài khoản. Muốn đổi mật khẩu thì nhập mật khẩu mới hai lần; "
+                "để trống cả hai ô nếu giữ nguyên. Mật khẩu đã lưu không hiển thị."
+            ),
         }
 
     async def details_context(self, request: Request) -> dict[str, object]:
@@ -891,11 +1386,130 @@ class UserAdmin(ModelView, model=User):
         request: Request,
         session=None,
     ) -> None:
-        """Băm mật khẩu mới nếu có nhập; để trống khi sửa thì giữ nguyên hash cũ."""
-        new_password = data.pop("password", None)
-        if isinstance(new_password, str) and new_password.strip():
+        """Kiểm tra và băm mật khẩu; chặn vai trò lạ, trùng tên đăng nhập, hạ vai trò/khoá admin cuối cùng."""
+        # `password_confirm` có trong dữ liệu khi được gửi từ biểu mẫu web
+        # (ô để trống vẫn gửi chuỗi rỗng); lời gọi trực tiếp chỉ có `password` thì bỏ qua bước so khớp.
+        confirm_present = "password_confirm" in data
+        raw_password = data.pop("password", None)
+        raw_confirm = data.pop("password_confirm", None)
+        new_password = raw_password if isinstance(raw_password, str) else ""
+        confirm_password = raw_confirm if isinstance(raw_confirm, str) else ""
+
+        if new_password.strip() or confirm_password.strip():
+            if not new_password.strip():
+                raise ModelValidationError("Vui lòng nhập mật khẩu mới.")
+            if len(new_password) < 6:
+                raise ModelValidationError("Mật khẩu phải có ít nhất 6 ký tự.")
+            if len(new_password) > 128:
+                raise ModelValidationError("Mật khẩu tối đa 128 ký tự.")
+            if confirm_present and new_password != confirm_password:
+                raise ModelValidationError("Mật khẩu nhập lại không khớp. Vui lòng nhập lại.")
             model.hashed_password = hash_password(new_password)
+        elif is_created:
+            raise ModelValidationError(
+                "Vui lòng nhập mật khẩu khi thêm tài khoản mới (tối thiểu 6 ký tự)."
+            )
+
+        # Vai trò: chỉ nhận đúng 'user' hoặc 'admin' (tránh lỗi CHECK constraint của CSDL)
+        new_role = _clean_text(data.get("role", getattr(model, "role", "user"))).lower() or "user"
+        if new_role not in ("user", "admin"):
+            raise ModelValidationError(
+                "Vai trò chỉ được là 'user' (người dùng) hoặc 'admin' (quản trị viên)."
+            )
+        data["role"] = new_role
+
+        # Tên đăng nhập không được trùng tài khoản khác
+        username = _clean_text(data.get("username", getattr(model, "username", "")))
+        if username:
+            own_session = session is None
+            db_session = session or get_session_factory()()
+            try:
+                stmt = select(User.user_id).where(User.username == username)
+                if not is_created and getattr(model, "user_id", None) is not None:
+                    stmt = stmt.where(User.user_id != int(model.user_id))
+                if db_session.scalar(stmt) is not None:
+                    raise ModelValidationError(
+                        f"Tên đăng nhập '{username}' đã được sử dụng. Vui lòng chọn tên khác."
+                    )
+            finally:
+                if own_session:
+                    db_session.close()
+
+        if not is_created:
+            new_active = data.get("is_active", model.is_active)
+            if isinstance(new_active, str):
+                new_active = new_active.strip().lower() in ("y", "yes", "true", "1", "on")
+            was_admin = model.role == "admin" and bool(model.is_active)
+            will_be_admin = new_role == "admin" and bool(new_active)
+            if was_admin and not will_be_admin:
+                own_session = session is None
+                db_session = session or get_session_factory()()
+                try:
+                    others = _active_admin_count(db_session, exclude_user_id=model.user_id)
+                finally:
+                    if own_session:
+                        db_session.close()
+                if others == 0:
+                    logger.warning(
+                        "A8: Chặn hạ vai trò/khoá quản trị viên cuối cùng user_id=%s",
+                        model.user_id,
+                    )
+                    raise ModelValidationError(LAST_ADMIN_ROLE_MESSAGE)
         data["updated_at"] = utc_now()
+
+    async def after_model_change(
+        self,
+        data: dict,
+        model: User,
+        is_created: bool,
+        request: Request,
+        session=None,
+    ) -> None:
+        """Đặt thông báo lưu thành công để hiển thị sau khi chuyển trang."""
+        try:
+            request.session["admin_notice"] = (
+                "Đã thêm người dùng mới thành công."
+                if is_created
+                else "Đã cập nhật thông tin người dùng thành công."
+            )
+        except Exception:  # noqa: BLE001 - thiếu phiên vẫn không chặn lưu
+            pass
+
+    async def delete_model(self, request: Request, pk: object) -> None:
+        """Chặn xoá quản trị viên hoạt động cuối cùng của hệ thống."""
+        db_session = get_session_factory()()
+        try:
+            try:
+                target = db_session.get(User, int(str(pk)))
+            except (TypeError, ValueError):
+                target = None
+            if (
+                target is not None
+                and target.role == "admin"
+                and bool(target.is_active)
+                and _active_admin_count(db_session, exclude_user_id=target.user_id) == 0
+            ):
+                logger.warning(
+                    "A8: Chặn xoá quản trị viên cuối cùng user_id=%s", target.user_id
+                )
+                raise ValueError(LAST_ADMIN_MESSAGE)
+        finally:
+            db_session.close()
+        await super().delete_model(request, pk)
+
+    async def on_model_delete(self, model: User, request: Request, session=None) -> None:
+        """Lớp bảo vệ thứ hai: chặn xoá admin cuối cùng ngay trong hook xoá."""
+        if model is None or model.role != "admin" or not bool(model.is_active):
+            return
+        own_session = session is None
+        db_session = session or get_session_factory()()
+        try:
+            others = _active_admin_count(db_session, exclude_user_id=model.user_id)
+        finally:
+            if own_session:
+                db_session.close()
+        if others == 0:
+            raise ValueError(LAST_ADMIN_MESSAGE)
 
 
 # ---------------------------------------------------------------------------
@@ -1079,6 +1693,7 @@ _DRAFT_FIELDS: list[str] = [
     "movie_id",
     "title",
     "genres",
+    "new_genres",
     "tmdb_id",
     "keywords",
     "overview",
@@ -1095,6 +1710,7 @@ _DRAFT_FIELDS: list[str] = [
     "vote_average",
     "vote_count",
     "poster_path",
+    "trailer_id",
     "tmdb_matched",
 ]
 
@@ -1158,11 +1774,7 @@ def _draft_rows() -> list[dict[str, object]]:
                     "movie_id": draft.movie_id,
                     "title": _clean_text(payload.get("title")) or "(chưa có tiêu đề)",
                     "admin_user": draft.admin_user,
-                    "updated_at": (
-                        draft.updated_at.strftime("%d/%m/%Y %H:%M")
-                        if draft.updated_at
-                        else ""
-                    ),
+                    "updated_at": _format_vn_time(draft.updated_at),
                 }
             )
         return rows
@@ -1196,6 +1808,11 @@ class DraftSaveView(BaseView):
 
         payload: dict[str, str] = {}
         for field in _DRAFT_FIELDS:
+            if field == "genres":
+                # Ô tick gửi nhiều giá trị: gộp lại dạng "Action|Drama"
+                values = [str(v).strip() for v in form.getlist("genres") if str(v).strip()]
+                payload[field] = "|".join(values)
+                continue
             raw_value = form.get(field)
             if field in ("adult", "tmdb_matched"):
                 # checkbox: có mặt trong form = đang tick
@@ -1211,7 +1828,7 @@ class DraftSaveView(BaseView):
             movie_id = _clean_int(payload.get("movie_id"))
 
         draft_id = _clean_int(form.get("draft_id"))
-        admin_user = _admin_credentials()[0] or "admin"
+        admin_user = _current_admin_username(request)
         now = utc_now()
 
         db_session = get_session_factory()()
@@ -1282,17 +1899,296 @@ class DraftDeleteView(BaseView):
 
 
 # ---------------------------------------------------------------------------
+# Trang "Huấn luyện lại" (/admin/retrain) - BaseView
+# ---------------------------------------------------------------------------
+def _reload_recommendation_catalog(movie_id: object) -> None:
+    """Nạp lại kho phim cho bộ khuyến nghị sau khi admin lưu/xoá phim."""
+    try:
+        from backend.services.inference_service import inference_service
+
+        count = inference_service.reload_movie_catalog()
+        logger.info("Đã nạp lại kho phim khuyến nghị sau thay đổi movie_id=%s (%s phim)", movie_id, count)
+    except Exception:  # noqa: BLE001 - không làm hỏng thao tác admin
+        logger.exception("Lỗi nạp lại kho phim khuyến nghị cho movie_id=%s", movie_id)
+
+
+def _version_number(version: object) -> int:
+    """Số thứ tự phiên bản dạng v1, v2...; trả -1 nếu không phải dạng chuẩn."""
+    match = re.fullmatch(r"v(\d+)", str(version or "").strip())
+    return int(match.group(1)) if match else -1
+
+
+def _set_retrain_notice(request: Request, message: str) -> None:
+    try:
+        request.session["retrain_notice"] = message
+    except Exception:  # noqa: BLE001 - không chặn chuyển hướng
+        pass
+
+
+class RetrainAdminView(BaseView):
+    """Quản trị huấn luyện lại, đồng bộ dữ liệu và phiên bản mô hình."""
+
+    name = "Huấn luyện lại"
+    icon = "fa-solid fa-arrows-rotate"
+
+    @expose("/retrain", methods=["GET"], identity="retrain-page")
+    async def retrain_page(self, request: Request) -> Response:
+        from ml.registry import ModelRegistry
+        from backend.services.inference_service import inference_service
+        from backend.services.retrain_service import get_interaction_summary, retrain_service
+
+        retrain = retrain_service.get_status()
+        retrain["started_at_display"] = _display_iso_time(retrain.get("started_at"))
+        retrain["finished_at_display"] = _display_iso_time(retrain.get("finished_at"))
+
+        try:
+            registry = ModelRegistry(retrain_service.models_dir)
+            lifecycle = registry.get_system_status()
+        except Exception:  # noqa: BLE001 - manifest lỗi vẫn hiển thị phần còn lại
+            logger.exception("Không đọc được trạng thái quản lý phiên bản")
+            lifecycle = {"active_version": None, "versions": [], "retrain_history": []}
+
+        manifest_active = lifecycle.get("active_version")
+        loaded = inference_service.active_version
+        retrain["active_version"] = (
+            loaded if loaded and loaded not in ("unloaded", "None") else manifest_active
+        )
+
+        db_movies_count = 0
+        try:
+            db_session = get_session_factory()()
+            try:
+                db_movies_count = int(
+                    db_session.scalar(select(func.count()).select_from(Movie)) or 0
+                )
+            finally:
+                db_session.close()
+        except Exception:  # noqa: BLE001
+            logger.exception("Không đếm được số phim trong CSDL")
+
+        summary = get_interaction_summary()
+        min_required = max(1, int(summary.get("min_trainable_required") or 1))
+        total = int(summary.get("total_interactions") or 0)
+        trainable = int(summary.get("trainable_interactions") or 0)
+        min_users_required = max(1, int(summary.get("min_unique_users_required") or 1))
+        trainable_users = int(summary.get("trainable_unique_users") or 0)
+        summary["ready"] = trainable >= min_required and trainable_users >= min_users_required
+        summary["ready_pct"] = min(100, int(round(trainable * 100.0 / min_required)))
+        for action in summary.get("actions", []):
+            action["pct"] = _pct(int(action.get("count") or 0), total)
+
+        versions = []
+        for info in list(lifecycle.get("versions") or []):
+            item = dict(info)
+            ver = str(item.get("version") or "")
+            is_active = ver == manifest_active
+            is_noisy = ver == "v5_noisy_candidate" or "noisy" in ver.lower()
+            item["is_active"] = is_active
+            item["is_noisy"] = is_noisy
+            item["can_activate"] = bool(
+                not is_active
+                and not is_noisy
+                and item.get("smoke_test_ok") is True
+                and item.get("gate_passed") is True
+            )
+            item["is_rollback"] = _version_number(ver) < _version_number(manifest_active)
+            item["trained_at_display"] = _display_iso_time(item.get("trained_at"))
+            dr = item.get("data_range") or {}
+            parts = []
+            if dr.get("train_waves"):
+                parts.append(str(dr.get("train_waves")))
+            if dr.get("eval_wave"):
+                parts.append(f"KT: {dr.get('eval_wave')}")
+            item["data_range_text"] = " · ".join(parts) if parts else "—"
+            item["metrics"] = item.get("metrics") or {}
+            versions.append(item)
+        versions.sort(key=lambda v: (_version_number(v.get("version")), str(v.get("version"))), reverse=True)
+
+        history = []
+        for event in reversed(list(lifecycle.get("retrain_history") or [])):
+            entry = dict(event)
+            entry["timestamp_display"] = _display_iso_time(entry.get("timestamp"))
+            history.append(entry)
+
+        try:
+            notice = request.session.pop("retrain_notice", None)
+        except Exception:  # noqa: BLE001 - thiếu session vẫn hiển thị trang
+            notice = None
+
+        context = {
+            "title": "Huấn luyện lại mô hình",
+            "subtitle": "Theo dõi tương tác tổng hợp, huấn luyện lại từ dữ liệu thật và quản lý phiên bản mô hình",
+            "retrain": retrain,
+            "summary": summary,
+            "notice": notice,
+            "db_movies_count": db_movies_count,
+            "versions": versions,
+            "history": history,
+            "manifest_active": manifest_active,
+        }
+        return await self.templates.TemplateResponse(request, "admin_retrain.html", context)
+
+    @expose("/retrain/start", methods=["POST"], identity="retrain-start")
+    async def retrain_start(self, request: Request) -> Response:
+        from backend.services.retrain_service import retrain_service
+
+        started, message = retrain_service.start()
+        logger.info("Yêu cầu huấn luyện lại từ admin: started=%s message=%s", started, message)
+        if not started and message:
+            _set_retrain_notice(request, message)
+        return RedirectResponse(str(request.url_for("admin:view-retrain-page")), status_code=303)
+
+    @expose("/retrain/sync-movies", methods=["POST"], identity="retrain-sync-movies")
+    async def retrain_sync_movies(self, request: Request) -> Response:
+        from backend.services.retrain_service import retrain_service
+
+        ok, message = retrain_service.sync_movies()
+        logger.info("Đồng bộ kho phim từ admin: ok=%s message=%s", ok, message)
+        _set_retrain_notice(request, message if ok else f"Lỗi: {message}")
+        return RedirectResponse(str(request.url_for("admin:view-retrain-page")), status_code=303)
+
+    @expose("/retrain/activate/{version}", methods=["POST"], identity="retrain-activate")
+    async def retrain_activate(self, request: Request) -> Response:
+        from ml.registry import ModelRegistry
+        from backend.services.retrain_service import retrain_service
+
+        # SQLAdmin BaseView chỉ truyền `request`; đọc tham số từ path_params.
+        version = request.path_params.get("version") or request.query_params.get("version") or ""
+        target = str(version).strip()
+        try:
+            registry = ModelRegistry(retrain_service.models_dir)
+            active_now = registry.get_system_status().get("active_version")
+        except Exception:  # noqa: BLE001
+            active_now = None
+        is_rollback = _version_number(target) < _version_number(active_now)
+        if is_rollback:
+            ok, message = retrain_service.rollback_version(target)
+        else:
+            ok, message = retrain_service.promote_version(target)
+        logger.info("Đổi phiên bản active từ admin: target=%s ok=%s message=%s", target, ok, message)
+        _set_retrain_notice(request, message if ok else f"Không thể kích hoạt {target}: {message}")
+        return RedirectResponse(str(request.url_for("admin:view-retrain-page")), status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# Trang "Tài khoản của tôi" (/admin/account) - BaseView
+# ---------------------------------------------------------------------------
+class AccountAdminView(BaseView):
+    """Thông tin cá nhân và đổi mật khẩu của quản trị viên đang đăng nhập."""
+
+    name = "Tài khoản"
+    icon = "fa-solid fa-id-card"
+
+    @staticmethod
+    def _session_user_id(request: Request) -> int | None:
+        """Mã tài khoản đang đăng nhập (lấy từ phiên `/admin`)."""
+        try:
+            value = request.session.get("admin_user_id")
+            return int(value) if value is not None else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _load_account(self, request: Request) -> dict[str, object] | None:
+        """Đọc thông tin cá nhân (không gồm mật khẩu băm) của tài khoản đang đăng nhập."""
+        user_id = self._session_user_id(request)
+        if user_id is None:
+            return None
+        db_session = get_session_factory()()
+        try:
+            user = db_session.get(User, user_id)
+            if user is None:
+                return None
+            return {
+                "user_id": int(user.user_id),
+                "username": _clean_text(user.username),
+                "full_name": _clean_text(user.full_name),
+                "email": _clean_text(user.email),
+                "role": _clean_text(user.role) or "user",
+                "is_active": bool(user.is_active),
+                "created_at": _format_vn_time(user.created_at),
+                "updated_at": _format_vn_time(user.updated_at),
+            }
+        finally:
+            db_session.close()
+
+    @expose("/account", methods=["GET"], identity="account-page")
+    async def account_page(self, request: Request) -> Response:
+        account = self._load_account(request)
+        if account is None:
+            return RedirectResponse(str(request.url_for("admin:login")), status_code=303)
+        context = {
+            "title": "Tài khoản của tôi",
+            "subtitle": "Xem thông tin cá nhân và đổi mật khẩu đăng nhập quản trị",
+            "account": account,
+            "error": None,
+            "saved": request.query_params.get("saved") == "1",
+        }
+        return await self.templates.TemplateResponse(request, "admin_account.html", context)
+
+    @expose("/account/change-password", methods=["POST"], identity="account-change-password")
+    async def change_password(self, request: Request) -> Response:
+        """Đổi mật khẩu của chính tài khoản đang đăng nhập (cần đúng mật khẩu hiện tại)."""
+        account = self._load_account(request)
+        if account is None:
+            return RedirectResponse(str(request.url_for("admin:login")), status_code=303)
+
+        form = await request.form()
+        current_password = str(form.get("current_password") or "")
+        new_password = str(form.get("new_password") or "")
+        confirm_password = str(form.get("confirm_password") or "")
+
+        error: str | None = None
+        if not current_password:
+            error = "Vui lòng nhập mật khẩu hiện tại."
+        elif not new_password.strip():
+            error = "Vui lòng nhập mật khẩu mới."
+        elif len(new_password) < 6:
+            error = "Mật khẩu mới phải có ít nhất 6 ký tự."
+        elif len(new_password) > 128:
+            error = "Mật khẩu mới tối đa 128 ký tự."
+        elif new_password != confirm_password:
+            error = "Mật khẩu nhập lại không khớp. Vui lòng nhập lại."
+        else:
+            db_session = get_session_factory()()
+            try:
+                user = db_session.get(User, int(account["user_id"]))
+                if user is None:
+                    return RedirectResponse(str(request.url_for("admin:login")), status_code=303)
+                if not user.hashed_password or not verify_password(
+                    current_password, user.hashed_password
+                ):
+                    error = "Mật khẩu hiện tại không đúng."
+                elif new_password == current_password:
+                    error = "Mật khẩu mới phải khác mật khẩu hiện tại."
+                else:
+                    user.hashed_password = hash_password(new_password)
+                    user.updated_at = utc_now()
+                    db_session.commit()
+                    logger.info("Admin %s đã tự đổi mật khẩu", user.username)
+            finally:
+                db_session.close()
+
+        if error is None:
+            target = str(request.url_for("admin:view-account-page")) + "?saved=1"
+            return RedirectResponse(target, status_code=303)
+
+        context = {
+            "title": "Tài khoản của tôi",
+            "subtitle": "Xem thông tin cá nhân và đổi mật khẩu đăng nhập quản trị",
+            "account": account,
+            "error": error,
+            "saved": False,
+        }
+        return await self.templates.TemplateResponse(
+            request, "admin_account.html", context, status_code=400
+        )
+
+
+# ---------------------------------------------------------------------------
 # Gắn vào FastAPI
 # ---------------------------------------------------------------------------
 def setup_admin(app: FastAPI) -> Admin:
     """Gắn khu quản trị SQLAdmin vào app tại `/admin`."""
-    _username, _password, secret_key = _admin_credentials()
-    if not secret_key:
-        # Vẫn tạo session key ngẫu nhiên để app khởi động được;
-        # AdminAuth chặn toàn bộ truy cập cho tới khi cấu hình đủ 3 biến.
-        logger.warning("A8: Thiếu ADMIN_SECRET_KEY trong .env - /admin đang bị chặn.")
-        secret_key = secrets.token_urlsafe(32)
-
     admin = Admin(
         app,
         engine=get_engine(),
@@ -1300,7 +2196,7 @@ def setup_admin(app: FastAPI) -> Admin:
         base_url="/admin",
         title="CineMatch Admin",
         templates_dir=str(ADMIN_TEMPLATES_DIR),
-        authentication_backend=AdminAuth(secret_key=secret_key),
+        authentication_backend=AdminAuth(secret_key=_admin_session_secret()),
     )
     # Đổi phần hiển thị sang tiếng Việt: gắn `_()`, `gettext`, `ngettext`, `vi_text`
     # vào môi trường Jinja của SQLAdmin (không sửa thư viện gốc, không đổi dữ liệu).
@@ -1309,6 +2205,10 @@ def setup_admin(app: FastAPI) -> Admin:
     env.globals["gettext"] = _vi_gettext
     env.globals["ngettext"] = _vi_ngettext
     env.globals["vi_text"] = vi_text
+    # Nút "Về trang chủ" trong khu quản trị trỏ về web người dùng
+    env.globals["web_home_url"] = (
+        os.getenv("FRONTEND_URL", "http://localhost:5173").strip().rstrip("/") + "/"
+    )
     # Thêm thư mục mẫu riêng của dự án (backend/templates) vào bộ nạp mẫu
     project_templates_dir = str(Path(__file__).resolve().parent / "templates")
     current_loader = env.loader
@@ -1320,6 +2220,8 @@ def setup_admin(app: FastAPI) -> Admin:
     admin.add_view(StatsAdminView)
     admin.add_view(MovieAdmin)
     admin.add_view(UserAdmin)
+    admin.add_view(RetrainAdminView)
+    admin.add_view(AccountAdminView)
     # Hai endpoint ẩn (không hiện trên menu) để lưu/xoá bản nháp
     admin.add_view(DraftSaveView)
     admin.add_view(DraftDeleteView)

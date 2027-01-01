@@ -1,6 +1,6 @@
 [
   {
-    "timestamp": "2026-12-13T19:11:16+07:00",
+    "timestamp": "2026-12-14T12:50:57+07:00",
     "candidate_version": "v1",
     "previous_active_version": null,
     "active_version_after": "v1",
@@ -12,7 +12,7 @@
     "notes": "Huấn luyện tích luỹ Đợt 1..1, đối sánh trên Đợt 2."
   },
   {
-    "timestamp": "2026-12-13T19:11:29+07:00",
+    "timestamp": "2026-12-14T12:51:10+07:00",
     "candidate_version": "v2",
     "previous_active_version": "v1",
     "active_version_after": "v2",
@@ -24,7 +24,7 @@
     "notes": "Huấn luyện tích luỹ Đợt 1..2, đối sánh trên Đợt 3."
   },
   {
-    "timestamp": "2026-12-13T19:11:42+07:00",
+    "timestamp": "2026-12-14T12:51:25+07:00",
     "candidate_version": "v3",
     "previous_active_version": "v2",
     "active_version_after": "v3",
@@ -36,7 +36,7 @@
     "notes": "Huấn luyện tích luỹ Đợt 1..3, đối sánh trên Đợt 4."
   },
   {
-    "timestamp": "2026-12-13T19:11:54+07:00",
+    "timestamp": "2026-12-14T12:51:56+07:00",
     "candidate_version": "v4",
     "previous_active_version": "v3",
     "active_version_after": "v4",
@@ -48,7 +48,7 @@
     "notes": "Huấn luyện tích luỹ Đợt 1..4, đối sánh trên Đợt 5."
   },
   {
-    "timestamp": "2026-12-13T19:11:56+07:00",
+    "timestamp": "2026-12-14T12:52:01+07:00",
     "candidate_version": "v5_noisy_candidate",
     "previous_active_version": "v4",
     "active_version_after": "v4",

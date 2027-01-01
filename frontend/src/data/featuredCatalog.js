@@ -723,21 +723,25 @@ export function enrichMovieRecord(raw) {
   ];
 
   const yearMatch = String(raw.title || "").match(/\((\d{4})\)/);
-  const trailerId = local?.trailerId || null;
+  const trailerId = raw.trailer_id || raw.trailerId || local?.trailerId || null;
   const thumbMax = trailerId ? `https://i.ytimg.com/vi/${trailerId}/maxresdefault.jpg` : null;
   const thumbHq = trailerId ? `https://i.ytimg.com/vi/${trailerId}/hqdefault.jpg` : null;
+  const rawCast =
+    typeof raw.cast === "string"
+      ? raw.cast.split(",").map((s) => s.trim()).filter(Boolean)
+      : raw.cast || null;
 
   return {
     movie_id: mid,
     tmdb_id: raw.tmdb_id ?? local?.tmdb_id ?? null,
     title: raw.title || local?.title || `Phim #${mid}`,
-    year: local?.year || (yearMatch ? Number(yearMatch[1]) : null),
+    year: raw.year ?? local?.year ?? (yearMatch ? Number(yearMatch[1]) : null),
     genres: genres.length ? genres : local?.genres || [],
     runtime: raw.runtime ?? local?.runtime ?? 105,
-    rating: local?.rating ?? raw.rating ?? 4.0,
-    score: raw.score ?? local?.rating ?? 4.0,
+    rating: raw.rating ?? local?.rating ?? raw.score ?? 4.0,
+    score: raw.score ?? raw.rating ?? local?.rating ?? 4.0,
     director: raw.director || local?.director || "Đang cập nhật từ TMDB",
-    cast: raw.cast || local?.cast || [],
+    cast: rawCast || local?.cast || [],
     overview:
       raw.overview ||
       local?.overview ||

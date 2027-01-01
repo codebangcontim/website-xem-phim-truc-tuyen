@@ -1,19 +1,54 @@
 import React, { useEffect } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import {
+  BrowserRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+} from "react-router-dom";
 import Lenis from "lenis";
 import { UserSessionProvider } from "./context/UserSessionContext";
 import UserLayout from "./layouts/UserLayout";
-import AdminLayout from "./layouts/AdminLayout";
 import ToastContainer from "./components/Toast";
 import HomePage from "./pages/HomePage";
 import AuthOnboardingPage from "./pages/AuthOnboardingPage";
 import MovieDetailPage from "./pages/MovieDetailPage";
 import ChatAIPage from "./pages/ChatAIPage";
 import ProfilePage from "./pages/ProfilePage";
-import SystemPageWrapper from "./pages/SystemPageWrapper";
-import AdminOverviewPage from "./pages/admin/AdminOverviewPage";
-import AdminMoviesPage from "./pages/admin/AdminMoviesPage";
-import AdminUsersPage from "./pages/admin/AdminUsersPage";
+
+// Trang quản trị thật nằm ở backend SQLAdmin (`/admin`), không còn admin React.
+const BACKEND_ADMIN_URL = `${
+  (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000").replace(
+    /\/+$/,
+    ""
+  )
+}/admin`;
+
+// Đường dẫn cũ của admin React -> trang tương ứng ở SQLAdmin
+const BACKEND_ADMIN_PATHS = {
+  "/admin": BACKEND_ADMIN_URL,
+  "/admin/movies": `${BACKEND_ADMIN_URL}/movie/list`,
+  "/admin/users": `${BACKEND_ADMIN_URL}/user/list`,
+  "/admin/system": `${BACKEND_ADMIN_URL}/retrain`,
+};
+
+function BackendAdminRedirect() {
+  const location = useLocation();
+  const target = BACKEND_ADMIN_PATHS[location.pathname] || BACKEND_ADMIN_URL;
+
+  useEffect(() => {
+    window.location.replace(target);
+  }, [target]);
+
+  return (
+    <div style={{ padding: 32, textAlign: "center", color: "#ffffff" }}>
+      Đang chuyển sang trang quản trị CineMatch...{" "}
+      <a href={target} style={{ color: "#e50914" }}>
+        Mở trang quản trị
+      </a>
+    </div>
+  );
+}
 
 export default function App() {
   // Smooth scroll bằng Lenis (tôn trọng prefers-reduced-motion và dọn sạch khi unmount)
@@ -57,13 +92,9 @@ export default function App() {
             <Route path="/profile" element={<ProfilePage />} />
           </Route>
 
-          {/* WEB QUẢN TRỊ VIÊN (ADMIN CONSOLE) */}
-          <Route path="/admin" element={<AdminLayout />}>
-            <Route index element={<AdminOverviewPage />} />
-            <Route path="movies" element={<AdminMoviesPage />} />
-            <Route path="users" element={<AdminUsersPage />} />
-            <Route path="system" element={<SystemPageWrapper />} />
-          </Route>
+          {/* Chuyển hướng sang khu quản trị thật ở backend (SQLAdmin) */}
+          <Route path="/admin" element={<BackendAdminRedirect />} />
+          <Route path="/admin/*" element={<BackendAdminRedirect />} />
 
           {/* Tương thích đường dẫn cũ */}
           <Route path="/system" element={<Navigate to="/admin/system" replace />} />

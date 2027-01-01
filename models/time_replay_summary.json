@@ -54,7 +54,7 @@
     }
   ],
   "gate_rejection_demo": {
-    "timestamp": "2026-12-13T19:11:56+07:00",
+    "timestamp": "2026-12-14T12:52:01+07:00",
     "candidate_version": "v5_noisy_candidate",
     "previous_active_version": "v4",
     "active_version_after": "v4",

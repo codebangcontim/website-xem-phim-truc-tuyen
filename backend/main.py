@@ -14,21 +14,29 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.api.chat import router as chat_router, search_router as chat_search_router
 from backend.api.events import router as events_router
+from backend.api.movies import router as movies_router
 from backend.auth.router import router as auth_router
 from backend.admin import setup_admin
 from backend.api.profile import me_router as me_profile_router, router as profile_router
 from backend.api.recommend import router as recommend_router
 from backend.api.system_models import router as system_models_router
+from backend.db.admin_bootstrap import ensure_admin_exists
 from backend.db.database import Base, get_engine
+from backend.db.schema_sync import ensure_movies_columns
 from backend.services.inference_service import inference_service
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    # Tạo sẵn các bảng ORM nếu CSDL còn trống (Task A2)
+    engine = get_engine()
+    Base.metadata.create_all(bind=engine)
+    # Bổ sung cột mới (trailer_id, is_custom) cho bảng movies đã có sẵn
+    ensure_movies_columns(engine)
     # Nạp mô hình SVD + LightGBM + Ma trận đặc trưng 1 lần duy nhất khi khởi động dịch vụ
     inference_service.startup_load()
-    # Tạo sẵn hai bảng impressions / interactions nếu CSDL còn trống (Task A2)
-    Base.metadata.create_all(bind=get_engine())
+    # Luật: hệ thống luôn có ít nhất một quản trị viên đang hoạt động
+    ensure_admin_exists()
     yield
 
 
@@ -58,6 +66,7 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(recommend_router)
+app.include_router(movies_router)
 app.include_router(system_models_router)
 app.include_router(chat_router)
 app.include_router(chat_search_router)

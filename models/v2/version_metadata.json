@@ -1,6 +1,6 @@
 {
   "version": "v2",
-  "trained_at": "2026-12-13T19:11:29+07:00",
+  "trained_at": "2026-12-14T12:51:10+07:00",
   "author": "Trần Lê Quang Hữu (N23DCCN024)",
   "data_range": {
     "train_waves": "Đợt 1..2",
@@ -9,7 +9,7 @@
     "date_span": "1996-03-29 -> 2018-09-17"
   },
   "library_versions": {
-    "python": "3.13.5",
+    "python": "3.14.7",
     "numpy": "2.5.5",
     "pandas": "3.1.2",
     "scipy": "1.18.1",

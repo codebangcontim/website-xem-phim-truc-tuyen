@@ -197,7 +197,10 @@ class Movie(Base):
     vote_average: Mapped[float | None] = mapped_column(Float, nullable=True)
     vote_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     poster_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    trailer_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     tmdb_matched: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # True = phim do quản trị viên thêm mới (hiện ở hàng "Phim mới thêm" trang chủ)
+    is_custom: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now

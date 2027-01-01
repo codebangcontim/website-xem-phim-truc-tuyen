@@ -1,25 +1,35 @@
 {% extends "sqladmin/layout.html" %}
-{% from 'sqladmin/_macros.html' import render_form_fields %}
+{% from 'sqladmin/_macros.html' import render_form_fields, render_field %}
 {% block content %}
 <div class="col-12">
   <div class="card">
     <div class="card-header">
       <h3 class="card-title">{{ _("New %(name)s", name=model_view.name) }}</h3>
       <div class="ms-auto">
+        {% if model_view.identity == 'movie' %}
         <button type="button" class="btn btn-outline-secondary btn-sm"
           data-bs-toggle="modal" data-bs-target="#leaveDraftModal">
           <i class="fa-solid fa-arrow-left me-1"></i>Quay lại danh sách phim
         </button>
+        {% else %}
+        <a href="{{ url_for('admin:list', identity=model_view.identity) }}"
+          class="btn btn-outline-secondary btn-sm"
+          title="Thông tin chưa lưu sẽ không được giữ lại.">
+          <i class="fa-solid fa-arrow-left me-1"></i>Quay lại danh sách {{ model_view.name_plural | lower }}
+        </a>
+        {% endif %}
       </div>
     </div>
     <div class="card-body border-bottom py-3">
       {% block create_form %}
       <form id="movie-form" action="{{ url_for('admin:create', identity=model_view.identity) }}" method="POST"
         enctype="multipart/form-data">
-        {# Trường ẩn cho chức năng Lưu nháp #}
+        {% if model_view.identity == 'movie' %}
+        {# Trường ẩn cho chức năng Lưu nháp (chỉ dùng cho phim) #}
         <input type="hidden" name="draft_id" value="{{ draft_id if draft_id is defined and draft_id else '' }}">
         <input type="hidden" name="draft_source" value="create">
         <input type="hidden" id="draft-next-input" name="draft_next" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+        {% endif %}
         <div class="row">
           {% if error %}
           <div class="alert alert-danger alert-preline" role="alert">{{ error }}</div>
@@ -30,9 +40,52 @@
           <i class="fa-solid fa-file-pen me-1"></i>{{ draft_banner }}
         </div>
         {% endif %}
+        {% if model_view.identity == 'movie' %}
+        {% set basic_fields = ['movie_id', 'title', 'year', 'genres', 'runtime', 'vote_average', 'adult', 'overview', 'director', 'cast'] %}
+        {% set media_fields = ['poster_path', 'trailer_id'] %}
+        {% set extra_fields = ['keywords', 'popularity', 'vote_count', 'tmdb_id', 'imdb_id'] %}
+        {% if form.hidden_tag is defined %}
+        {{ form.hidden_tag() }}
+        {% else %}
+        {% for f in form if f.widget.input_type == 'hidden' %}{{ f }}{% endfor %}
+        {% endif %}
+        <fieldset class="form-fieldset" style="margin-bottom: 1.5rem;">
+          <h4 class="mb-2">Thông tin cơ bản</h4>
+          <p class="text-muted small mb-3">Các thông tin chính hiển thị cho người xem. Chỉ "Tiêu đề" là bắt buộc.</p>
+          {% for name in basic_fields %}
+          {% for f in form if f.widget.input_type != 'hidden' and f.name == name %}
+          {{ render_field(f) }}
+          {% if name == 'genres' %}
+          {% for nf in form if nf.name == 'new_genres' %}
+          {{ render_field(nf) }}
+          {% endfor %}
+          {% endif %}
+          {% endfor %}
+          {% endfor %}
+        </fieldset>
+        <fieldset class="form-fieldset" style="margin-bottom: 1.5rem;">
+          <h4 class="mb-2">Ảnh poster &amp; trailer</h4>
+          <p class="text-muted small mb-3">Ảnh poster dùng ở trang chủ và trang chi tiết; trailer được nhúng từ YouTube.</p>
+          {% for name in media_fields %}
+          {% for f in form if f.widget.input_type != 'hidden' and f.name == name %}
+          {{ render_field(f) }}
+          {% endfor %}
+          {% endfor %}
+        </fieldset>
+        <fieldset class="form-fieldset" style="margin-bottom: 1.5rem;">
+          <h4 class="mb-2">Thông tin thêm (không bắt buộc)</h4>
+          <p class="text-muted small mb-3">Có thể để trống nếu không rõ. Từ khoá giúp gợi ý và tìm kiếm theo nội dung tốt hơn.</p>
+          {% for name in extra_fields %}
+          {% for f in form if f.widget.input_type != 'hidden' and f.name == name %}
+          {{ render_field(f) }}
+          {% endfor %}
+          {% endfor %}
+        </fieldset>
+        {% else %}
         <fieldset class="form-fieldset">
           {{ render_form_fields(form, form_opts=form_opts, ajax_lookup_url=url_for('admin:ajax_lookup', identity=model_view.identity)) }}
         </fieldset>
+        {% endif %}
         <div class="row">
           <div class="col-md-2">
             <a href="{{ url_for('admin:list', identity=model_view.identity) }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" class="btn">
@@ -42,26 +95,34 @@
           <div class="col-md-6">
             <div class="btn-group flex-wrap">
               {% block submit_buttons_bottom  %}
-                <input type="submit" name="save" value="{{ _('Save') }}" class="btn">
+                <button type="submit" name="save" value="Save" class="btn">{{ _('Save') }}</button>
                 {% if model_view.can_edit and model_view.has_permission(request, "edit") %}
-                <input type="submit" name="save" value="{{ _('Save and continue editing') }}" class="btn">
+                <button type="submit" name="save" value="Save and continue editing" class="btn">{{ _('Save and continue editing') }}</button>
                 {% endif %}
-                <input type="submit" name="save" value="{{ _('Save and add another') }}" class="btn">
+                <button type="submit" name="save" value="Save and add another" class="btn">{{ _('Save and add another') }}</button>
+                {% if model_view.identity == 'movie' %}
                 <input type="submit" name="save_draft" value="Lưu nháp" class="btn"
                   formaction="{{ url_for('admin:view-draft-save') }}" formnovalidate
                   title="Lưu tạm bản nháp, chưa đưa vào kho phim">
+                {% endif %}
               {% endblock %}
             </div>
           </div>
         </div>
+        {% if model_view.identity != 'movie' %}
+        <div class="text-muted small mt-2">
+          <i class="fa-solid fa-circle-info me-1"></i>Thông tin chưa lưu sẽ không được giữ lại khi quay lại.
+        </div>
+        {% endif %}
       </form>
       {% endblock %}
     </div>
   </div>
 </div>
+{% if model_view.identity == 'movie' %}
 {# Hộp thoại hỏi lưu nháp khi bấm Quay lại danh sách phim #}
 <div class="modal fade" id="leaveDraftModal" tabindex="-1" aria-labelledby="leaveDraftModalLabel" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered">
+  <div class="modal-dialog modal-dialog-centered" style="max-width: 640px;">
     <div class="modal-content">
       <div class="modal-header">
         <h5 class="modal-title" id="leaveDraftModalLabel">Quay lại danh sách phim?</h5>
@@ -71,11 +132,12 @@
         Bạn có muốn lưu thông tin đang nhập thành bản nháp trước khi quay lại không?
         Nếu không lưu, các thông tin vừa nhập sẽ bị bỏ.
       </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Ở lại nhập tiếp</button>
+      <div class="modal-footer" style="flex-wrap: nowrap; gap: 0.5rem;">
+        <button type="button" class="btn btn-outline-secondary" style="white-space: nowrap; padding: 0.375rem 0.6rem;" data-bs-dismiss="modal">Ở lại nhập tiếp</button>
         <a href="{{ back_url if back_url is defined and back_url else url_for('admin:list', identity='movie') }}"
-          class="btn btn-outline-danger">Không lưu, quay lại</a>
+          class="btn btn-outline-danger" style="white-space: nowrap; padding: 0.375rem 0.6rem;">Không lưu, quay lại</a>
         <button type="submit" form="movie-form" class="btn btn-primary"
+          style="white-space: nowrap; padding: 0.375rem 0.6rem;"
           formaction="{{ url_for('admin:view-draft-save') }}" formnovalidate
           data-back-url="{{ back_url if back_url is defined and back_url else url_for('admin:list', identity='movie') }}"
           onclick="document.getElementById('draft-next-input').value = this.dataset.backUrl;">
@@ -85,6 +147,7 @@
     </div>
   </div>
 </div>
+{% endif %}
 {% if next_movie_id is defined and next_movie_id and not (draft_id is defined and draft_id) %}
 <script>
 document.addEventListener("DOMContentLoaded", function () {
@@ -111,7 +174,13 @@ document.addEventListener("DOMContentLoaded", function () {
     var value = data[name];
     document.querySelectorAll('form [name="' + name + '"]').forEach(function (field) {
       if (field.type === "checkbox") {
-        field.checked = (value === "true" || value === "y" || value === "1");
+        if (field.name === "genres") {
+          // Ô thể loại: bản nháp lưu dạng "Action|Drama"
+          var picked = String(value || "").split("|").map(function (s) { return s.trim(); });
+          field.checked = picked.indexOf(field.value) !== -1;
+        } else {
+          field.checked = (value === "true" || value === "y" || value === "1");
+        }
       } else if (value !== null && value !== undefined) {
         field.value = value;
       }

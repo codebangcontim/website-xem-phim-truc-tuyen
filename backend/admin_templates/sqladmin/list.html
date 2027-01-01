@@ -10,6 +10,32 @@
   }
   .filter-title-icon { margin-top: 2px; }
   .filter-form { min-width: 0; }
+  .admin-search-actions { min-width: 0; }
+  .admin-search-group { flex-wrap: nowrap; min-width: 0; }
+  .admin-search-group .form-control { min-width: 0; }
+  .filter-sidebar-col {
+    overflow: hidden;
+    min-width: 0;
+    transition: flex-basis 240ms ease, max-width 240ms ease, width 240ms ease,
+      padding 240ms ease;
+  }
+  .filter-sidebar-col.is-collapsing {
+    flex-basis: 0 !important;
+    width: 0 !important;
+    max-width: 0 !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    pointer-events: none;
+  }
+  .filter-sidebar-col #filter-sidebar {
+    opacity: 1;
+    transform: translateX(0);
+    transition: opacity 140ms ease, transform 220ms ease;
+  }
+  .filter-sidebar-col.is-collapsing #filter-sidebar {
+    opacity: 0;
+    transform: translateX(8px);
+  }
 </style>
 {% set show_rows = can_list is not defined or can_list %}
 {% set can_delete_any = show_rows and model_view._can_delete_any(request) %}
@@ -126,6 +152,7 @@
             {# Thanh nhãn bộ lọc đang bật: mỗi bộ lọc hiện thành 1 thẻ, bấm X để bỏ #}
             {% set ns_active = namespace(has=false) %}
             {% if request.query_params.get('search') %}{% set ns_active.has = true %}{% endif %}
+            {% if request.query_params.get('sortBy') %}{% set ns_active.has = true %}{% endif %}
             {% for filter in model_view.get_filters() if show_rows %}
               {% set f_value = request.query_params.get(filter.parameter_name, '') %}
               {% if f_value and f_value != '__all' %}{% set ns_active.has = true %}{% endif %}
@@ -139,6 +166,16 @@
                   href="{{ request.url.remove_query_params('search').remove_query_params('page') }}"
                   title="Bấm để bỏ tìm kiếm này">
                   Tìm kiếm: {{ request.query_params.get('search') }}
+                  <i class="fa-solid fa-xmark ms-1"></i>
+                </a>
+                {% endif %}
+                {% if request.query_params.get('sortBy') %}
+                {% set sort_field = request.query_params.get('sortBy') %}
+                {% set sort_direction = 'Tăng dần' if request.query_params.get('sort') == 'asc' else 'Giảm dần' %}
+                <a class="badge bg-blue-lt text-blue fs-5 text-decoration-none"
+                  href="{{ request.url.remove_query_params('sortBy').remove_query_params('sort').remove_query_params('page') }}"
+                  title="Bấm để bỏ sắp xếp">
+                  Sắp xếp: {{ model_view._column_labels.get(sort_field, sort_field) }} · {{ sort_direction }}
                   <i class="fa-solid fa-xmark ms-1"></i>
                 </a>
                 {% endif %}
@@ -192,50 +229,92 @@
               </div>
               {% endblock %}
               {% else %}
-              <div class="d-flex justify-content-between">
-                <div class="dropdown col-4">
-                  <button {% if not can_delete_any and not list_actions %} disabled {%
-                    endif %} class="btn btn-light dropdown-toggle" type="button" id="dropdownMenuButton"
-                    data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                    {{ _("Actions") }}
-                  </button>
-                  {% if can_delete_any or list_actions %}
-                  <div class="dropdown-menu" aria-labelledby="dropdownMenuButton">
-                    {% if can_delete_any %}
-                    <a class="dropdown-item" id="action-delete" href="#" data-name="{{ model_view.name }}"
-                      data-url="{{ url_for('admin:delete', identity=model_view.identity) }}" data-bs-toggle="modal"
-                      data-bs-target="#modal-delete">{{ _("Delete selected items") }}</a>
+              <div class="d-flex flex-column gap-2">
+                <div class="d-flex justify-content-between align-items-start gap-2">
+                  <div class="dropdown flex-shrink-0">
+                    <button {% if not can_delete_any and not list_actions %} disabled {%
+                      endif %} class="btn btn-light dropdown-toggle" type="button" id="dropdownMenuButton"
+                      data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                      {{ _("Actions") }}
+                    </button>
+                    {% if can_delete_any or list_actions %}
+                    <div class="dropdown-menu" aria-labelledby="dropdownMenuButton">
+                      {% if can_delete_any %}
+                      <a class="dropdown-item" id="action-delete" href="#" data-name="{{ model_view.name }}"
+                        data-url="{{ url_for('admin:delete', identity=model_view.identity) }}" data-bs-toggle="modal"
+                        data-bs-target="#modal-delete">{{ _("Delete selected items") }}</a>
+                      {% endif %}
+                      {% for custom_action, label in list_actions.items() %}
+                      {% if custom_action in model_view._custom_actions_confirmation %}
+                      <a class="dropdown-item" id="action-customconfirm-{{ custom_action }}" href="#"
+                        data-bs-toggle="modal" data-bs-target="#modal-confirmation-{{ custom_action }}">
+                        {{ label }}
+                      </a>
+                      {% else %}
+                      <a class="dropdown-item" id="action-custom-{{ custom_action }}" href="#"
+                        data-url="{{ model_view._url_for_action(request, custom_action) }}"
+                        data-action-method="{{ model_view._custom_actions_methods[custom_action] }}">
+                        {{ label }}
+                      </a>
+                      {% endif %}
+                      {% endfor %}
+                    </div>
                     {% endif %}
-                    {% for custom_action, label in list_actions.items() %}
-                    {% if custom_action in model_view._custom_actions_confirmation %}
-                    <a class="dropdown-item" id="action-customconfirm-{{ custom_action }}" href="#"
-                      data-bs-toggle="modal" data-bs-target="#modal-confirmation-{{ custom_action }}">
-                      {{ label }}
-                    </a>
-                    {% else %}
-                    <a class="dropdown-item" id="action-custom-{{ custom_action }}" href="#"
-                      data-url="{{ model_view._url_for_action(request, custom_action) }}"
-                      data-action-method="{{ model_view._custom_actions_methods[custom_action] }}">
-                      {{ label }}
-                    </a>
-                    {% endif %}
-                    {% endfor %}
                   </div>
-                  {% endif %}
-                </div>
-                {% if model_view.column_searchable_list %}
-                <div class="col-md-4 text-muted">
-                  <div class="input-group">
+                  {% if model_view.column_searchable_list %}
+                  <div class="flex-grow-1 text-muted admin-search-actions">
+                    <div class="input-group admin-search-group">
                     <input id="search-input" type="text" class="form-control"
                       data-search-auto-submit="{{ 'true' if model_view.search_auto_submit else 'false' }}"
                       placeholder="{{ _('Search') }}: {{ model_view.search_placeholder() }}"
                       value="{{ request.query_params.get('search', '') }}">
                     <button id="search-button" class="btn" type="button">{{ _("Search") }}</button>
-                    <button id="search-reset" class="btn" type="button" {% if not request.query_params.get('search')
-                      %}disabled{% endif %}><i class="fa-solid fa-times"></i></button>
+                    {% if model_view.get_filters() %}
+                    <button id="filter-sidebar-tool" type="button" class="btn btn-light flex-shrink-0"
+                      aria-controls="filter-sidebar-col" aria-expanded="true" title="Thu gọn bộ lọc">
+                      <i id="filter-sidebar-tool-icon" class="fa-solid fa-sliders" aria-hidden="true"></i>
+                    </button>
+                    {% endif %}
                   </div>
+                  </div>
+                  {% endif %}
+                </div>
+                {% if model_view.identity == 'movie' %}
+                {% set quick_filters = [
+                  {'label': 'Điểm trên 7.0', 'key': 'vote_average', 'value': '7', 'op_key': 'vote_average_op', 'op': 'greater_than'},
+                  {'label': 'Từ năm 2020', 'key': 'year', 'value': '2019', 'op_key': 'year_op', 'op': 'greater_than'},
+                  {'label': 'Dưới 100 phút', 'key': 'runtime', 'value': '100', 'op_key': 'runtime_op', 'op': 'less_than'},
+                  {'label': 'Phim gia đình', 'key': 'genres_all', 'value': 'Family', 'op_key': 'genres_all_op', 'op': 'contains'},
+                  {'label': 'Ẩn phim 18+', 'key': 'adult', 'value': 'false', 'op_key': '', 'op': ''}
+                ] %}
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                  <span class="small fw-semibold text-body-secondary">Lọc nhanh:</span>
+                  {% for quick_filter in quick_filters %}
+                  {% set quick_active = request.query_params.get(quick_filter.key) == quick_filter.value and (not quick_filter.op_key or request.query_params.get(quick_filter.op_key) == quick_filter.op) %}
+                  <form method="get" action="{{ url_for('admin:list', identity=model_view.identity) }}" class="d-inline">
+                    {% for key, value in request.query_params.items() %}
+                      {% if key not in [quick_filter.key, quick_filter.op_key, 'page', 'error'] and key %}
+                      <input type="hidden" name="{{ key }}" value="{{ value }}">
+                      {% endif %}
+                    {% endfor %}
+                    {% if not quick_active %}
+                    <input type="hidden" name="{{ quick_filter.key }}" value="{{ quick_filter.value }}">
+                    {% if quick_filter.op_key %}<input type="hidden" name="{{ quick_filter.op_key }}" value="{{ quick_filter.op }}">{% endif %}
+                    {% endif %}
+                    <button type="submit" class="btn btn-sm {% if quick_active %}btn-primary{% else %}btn-outline-secondary{% endif %} rounded-pill">
+                      {% if quick_active %}<i class="fa-solid fa-check me-1"></i>{% endif %}{{ quick_filter.label }}
+                    </button>
+                  </form>
+                  {% endfor %}
                 </div>
                 {% endif %}
+                <div class="small text-muted" aria-live="polite">
+                  {% if ns_active.has %}
+                  Tìm thấy <strong class="text-body">{{ pagination.count }}</strong> {{ model_view.name_plural | lower }} theo điều kiện đang áp dụng.
+                  {% else %}
+                  Tổng cộng <strong class="text-body">{{ pagination.count }}</strong> {{ model_view.name_plural | lower }}.
+                  {% endif %}
+                </div>
               </div>
               {% endif %}
             </div>
@@ -393,15 +472,37 @@
           </div>
         </div>
         {% if show_rows and model_view.get_filters() %}
-        <div class="col-md-3 filter-sidebar-col">
+        <div class="col-md-3 filter-sidebar-col" id="filter-sidebar-col">
           <div id="filter-sidebar" class="card">
-            <div class="card-header">
+            <div class="card-header d-flex align-items-center justify-content-between gap-2">
               <h3 class="card-title">{{ _("Filters") }}</h3>
+              <button id="filter-sidebar-collapse" type="button" class="btn btn-sm btn-outline-secondary"
+                aria-controls="filter-sidebar-col" aria-expanded="true" title="Thu gọn bộ lọc">
+                <i class="fa-solid fa-angles-right me-1"></i>Thu gọn
+              </button>
             </div>
             <div class="card-body">
-              {% for filter in model_view.get_filters() %}
+              {# Bộ lọc hay dùng hiện trước; bộ lọc ít dùng gom vào mục "Bộ lọc khác" #}
+              {% set extra_filters = ['Phim người lớn', 'Khớp TMDB'] %}
+              {% for filter in model_view.get_filters() if filter.title not in extra_filters %}
               {% include filter.template %}
               {% endfor %}
+              {% set ns_extra = namespace(items=[]) %}
+              {% for filter in model_view.get_filters() %}
+                {% if filter.title in extra_filters %}{% set ns_extra.items = ns_extra.items + [filter] %}{% endif %}
+              {% endfor %}
+              {% if ns_extra.items %}
+              <details class="border-top pt-2 mt-2">
+                <summary class="fw-bold small text-muted" style="cursor: pointer;">
+                  <i class="fa-solid fa-sliders me-1"></i>Bộ lọc khác ({{ ns_extra.items | length }})
+                </summary>
+                <div class="pt-2">
+                  {% for filter in ns_extra.items %}
+                  {% include filter.template %}
+                  {% endfor %}
+                </div>
+              </details>
+              {% endif %}
             </div>
           </div>
         </div>
@@ -425,4 +526,92 @@
   {% endif %}
   {% endfor %}
 </div>
+{% if show_rows and model_view.get_filters() %}
+<script>
+  (() => {
+    const sidebar = document.getElementById("filter-sidebar-col");
+    const collapseButton = document.getElementById("filter-sidebar-collapse");
+    const toolButton = document.getElementById("filter-sidebar-tool");
+    const toolIcon = document.getElementById("filter-sidebar-tool-icon");
+    const searchInput = document.getElementById("search-input");
+    const searchSubmit = document.getElementById("search-button");
+    if (!sidebar || !collapseButton || !toolButton || !toolIcon) return;
+
+    let collapseTimer;
+    const storageKey = "cinematch_admin_filters_collapsed";
+    let sidebarCollapsed = false;
+    let searchFocused = false;
+    const updateTool = () => {
+      if (searchFocused) {
+        toolIcon.className = "fa-solid fa-xmark";
+        toolButton.title = "Xóa nội dung tìm kiếm";
+        toolButton.setAttribute("aria-label", "Xóa nội dung tìm kiếm");
+        return;
+      }
+      toolIcon.className = "fa-solid fa-sliders";
+      toolButton.title = sidebarCollapsed ? "Hiện bộ lọc" : "Thu gọn bộ lọc";
+      toolButton.setAttribute("aria-label", toolButton.title);
+    };
+
+    const setCollapsed = (collapsed) => {
+      window.clearTimeout(collapseTimer);
+      sidebarCollapsed = collapsed;
+      try {
+        window.localStorage.setItem(storageKey, String(collapsed));
+      } catch (_error) {
+        // Keep the control working when browser storage is unavailable.
+      }
+      collapseButton.setAttribute("aria-expanded", String(!collapsed));
+      toolButton.setAttribute("aria-expanded", String(!collapsed));
+      updateTool();
+      if (collapsed) {
+        sidebar.classList.add("is-collapsing");
+        collapseTimer = window.setTimeout(() => {
+          sidebar.hidden = true;
+        }, 250);
+      } else {
+        sidebar.hidden = false;
+        window.requestAnimationFrame(() => sidebar.classList.remove("is-collapsing"));
+      }
+    };
+
+    collapseButton.addEventListener("click", () => setCollapsed(true));
+    toolButton.addEventListener("pointerdown", (event) => {
+      if (searchFocused) event.preventDefault();
+    });
+    toolButton.addEventListener("click", () => {
+      if (searchFocused) {
+        if (searchInput) searchInput.value = "";
+        if (searchSubmit) searchSubmit.click();
+        return;
+      }
+      setCollapsed(!sidebarCollapsed);
+    });
+    if (searchInput) {
+      searchInput.addEventListener("focus", () => {
+        searchFocused = true;
+        updateTool();
+      });
+      searchInput.addEventListener("blur", () => {
+        window.setTimeout(() => {
+          searchFocused = document.activeElement === searchInput;
+          updateTool();
+        }, 0);
+      });
+    }
+    try {
+      sidebarCollapsed = window.localStorage.getItem(storageKey) === "true";
+    } catch (_error) {
+      sidebarCollapsed = false;
+    }
+    if (sidebarCollapsed) {
+      sidebar.classList.add("is-collapsing");
+      sidebar.hidden = true;
+      collapseButton.setAttribute("aria-expanded", "false");
+      toolButton.setAttribute("aria-expanded", "false");
+    }
+    updateTool();
+  })();
+</script>
+{% endif %}
 {% endblock %}
