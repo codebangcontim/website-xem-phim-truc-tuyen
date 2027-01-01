@@ -31,6 +31,10 @@ const MOOD_VI = {
 
 /** Ý định đã tách, viết thành các cụm ngắn dễ đọc. */
 function intentParts(intent = {}) {
+  if (intent.intent_type === "khac") return [];
+  if (intent.intent_type === "thong_tin_phim") {
+    return intent.reference_movie ? [`thông tin «${displayTitle(intent.reference_movie)}»`] : [];
+  }
   const parts = (intent.genres || []).map((g) => GENRE_VI_MAP[g] || g);
   if (intent.mood) parts.push(MOOD_VI[intent.mood] || intent.mood);
   if (intent.free_minutes) parts.push(`khoảng ${Math.round(intent.free_minutes)} phút`);

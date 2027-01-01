@@ -205,6 +205,145 @@ def extract_capitalized_title(text: str) -> str | None:
     return None
 
 
+# ---------- Xã giao (chào hỏi / cảm ơn / tạm biệt) ----------
+_GREETING_EXACT = {
+    "chao", "chao ban", "chao ad", "chao admin", "chao bot", "chao ai", "chao shop", "chao cinematch",
+    "xin chao", "xin chao ban", "hello", "hi", "hey", "helo", "alo", "halo",
+    "chao buoi sang", "chao buoi chieu", "chao buoi toi", "good morning", "good afternoon", "good evening",
+    "ban la ai", "ban lam duoc gi", "ban co the giup gi", "giup minh voi", "help",
+}
+_THANKS_EXACT = {
+    "cam on", "cam on ban", "cam on nhe", "cam on nha", "cam on nhieu", "cam on rat nhieu",
+    "cam on bot", "cam on ai", "da cam on", "ok cam on", "oke cam on", "okie cam on",
+    "thank", "thanks", "thank you", "thank u", "tks", "ty", "thx", "camon",
+}
+_FAREWELL_EXACT = {
+    "tam biet", "tam biet nhe", "tam biet ban", "bye", "bye bye", "byebye", "goodbye", "hen gap lai",
+}
+
+
+def detect_smalltalk(text: str) -> str | None:
+    """Nhận diện lời chào / cảm ơn / tạm biệt ngắn gọn để phản hồi tự nhiên (0 thẻ phim)."""
+    folded = fold_text(text)
+    if not folded or len(folded.split()) > 8:
+        return None
+    if folded in _GREETING_EXACT or re.fullmatch(r"(?:xin\s+)?chao(?:\s+(?:ban|bot|ai|admin|ad|moi nguoi|cinematch))?(?:\s+(?:nhe|nha|a|oi))?", folded):
+        return "greeting"
+    if folded in _THANKS_EXACT or re.fullmatch(r"(?:ok|oke|okie|da|vang)?\s*(?:cam|kam)\s*on(?:\s+(?:ban|bot|ai|nhieu|rat nhieu|nhe|nha|a))*", folded):
+        return "thanks"
+    if folded in _FAREWELL_EXACT or re.fullmatch(r"(?:ok|thoi)?\s*(?:tam biet|bye(?:\s*bye)?|goodbye|hen gap lai)(?:\s+(?:ban|nhe|nha))?", folded):
+        return "farewell"
+    return None
+
+
+# ---------- Câu hỏi thông tin 1 phim cụ thể (thong_tin_phim) ----------
+# Không kích hoạt nếu câu bắt đầu bằng ý định tìm kiếm / gợi ý danh sách phim
+_SEARCH_LEAD_RE = re.compile(
+    r"^\s*(?:goi y|de xuat|tim|kiem|cho minh|cho toi|muon xem|xem phim|co phim nao|nhung phim|cac phim|vai phim)\b"
+)
+
+_MOVIE_INFO_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "runtime",
+        re.compile(
+            r"(?:dai\s+bao\s+lau|bao\s+lau|bao\s+nhieu\s+phut|may\s+phut|may\s+tieng|bao\s+nhieu\s+tieng"
+            r"|thoi\s+luong(?:\s+(?:cua|phim|la|bao\s+nhieu|may))?)"
+        ),
+    ),
+    (
+        "director",
+        re.compile(
+            r"(?:ai\s+(?:la\s+)?dao\s+dien|dao\s+dien\s+(?:cua\s+)?(?:phim\s+)?.+?\s+la\s+ai"
+            r"|do\s+ai\s+dao\s+dien|cua\s+dao\s+dien\s+nao|ai\s+lam\s+(?:ra\s+)?phim)"
+        ),
+    ),
+    (
+        "cast",
+        re.compile(
+            r"(?:ai\s+(?:dong|thu\s+vai)|dien\s+vien\s+(?:chinh\s+)?(?:cua\s+|nao\s+dong)|co\s+nhung\s+dien\s+vien\s+nao"
+            r"|dan\s+dien\s+vien\s+(?:cua\s+)?)"
+        ),
+    ),
+    (
+        "year",
+        re.compile(
+            r"(?:ra\s+mat\s+nam\s+nao|phat\s+hanh\s+nam\s+nao|san\s+xuat\s+nam\s+nao|chieu\s+nam\s+nao"
+            r"|nam\s+nao\s+(?:ra\s+mat|phat\s+hanh|chieu)|ra\s+nam\s+bao\s+nhieu|phat\s+hanh\s+khi\s+nao)"
+        ),
+    ),
+    (
+        "genres",
+        re.compile(r"(?:thuoc\s+the\s+loai\s+(?:gi|nao)|the\s+loai\s+(?:gi|nao|la\s+gi))"),
+    ),
+    (
+        "rating",
+        re.compile(r"(?:duoc\s+may\s+diem|bao\s+nhieu\s+diem|diem\s+(?:danh\s+gia\s+)?(?:bao\s+nhieu|la\s+bao\s+nhieu))"),
+    ),
+    (
+        "overview",
+        re.compile(
+            r"(?:la\s+phim\s+gi|noi\s+ve\s+(?:cai\s+)?gi|noi\s+dung\s+(?:la\s+)?gi|ke\s+ve\s+(?:cai\s+)?gi"
+            r"|tom\s+tat\s+(?:noi\s+dung\s+)?phim|thong\s+tin\s+(?:ve\s+)?phim)"
+        ),
+    ),
+)
+
+_INFO_STRIP_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(?i)(?:cho\s+(?:mình|tôi|em)\s+)?hỏi\s*[:,-]?\s*"),
+    re.compile(r"(?i)\b(?:ai\s+là\s+đạo\s+diễn|ai\s+đạo\s+diễn|ai\s+làm\s+ra|ai\s+làm|do\s+ai\s+đạo\s+diễn)\b"),
+    re.compile(r"(?i)\b(?:đạo\s+diễn\s+của|đạo\s+diễn|diễn\s+viên\s+chính\s+của|dàn\s+diễn\s+viên\s+của|diễn\s+viên\s+nào\s+đóng|ai\s+đóng|ai\s+thủ\s+vai)\b"),
+    re.compile(r"(?i)\b(?:dài\s+bao\s+lâu|bao\s+lâu|bao\s+nhiêu\s+phút|mấy\s+phút|mấy\s+tiếng|bao\s+nhiêu\s+tiếng|thời\s+lượng\s+của|thời\s+lượng)\b"),
+    re.compile(r"(?i)\b(?:ra\s+mắt\s+năm\s+nào|phát\s+hành\s+năm\s+nào|sản\s+xuất\s+năm\s+nào|chiếu\s+năm\s+nào|ra\s+năm\s+bao\s+nhiêu|phát\s+hành\s+khi\s+nào)\b"),
+    re.compile(r"(?i)\b(?:thuộc\s+thể\s+loại\s+gì|thuộc\s+thể\s+loại\s+nào|thể\s+loại\s+gì|thể\s+loại\s+nào)\b"),
+    re.compile(r"(?i)\b(?:được\s+mấy\s+điểm|bao\s+nhiêu\s+điểm|điểm\s+đánh\s+giá\s+bao\s+nhiêu)\b"),
+    re.compile(r"(?i)\b(?:là\s+phim\s+gì|nói\s+về\s+(?:cái\s+)?gì|nội\s+dung\s+(?:là\s+)?gì|kể\s+về\s+(?:cái\s+)?gì|tóm\s+tắt\s+(?:nội\s+dung\s+)?|thông\s+tin\s+(?:về\s+)?)\b"),
+    re.compile(r"(?i)\b(?:là\s+ai|là\s+bao\s+nhiêu|của\s+đạo\s+diễn\s+nào|có\s+những\s+diễn\s+viên\s+nào|vậy|nhỉ|nhé|ạ|hả|không)\b"),
+)
+
+
+def detect_movie_info_question(text: str) -> tuple[str | None, str | None]:
+    """
+    Nhận diện câu hỏi thông tin về MỘT phim cụ thể (`thong_tin_phim`):
+    - "Inception dài bao lâu?" -> ("runtime", "Inception")
+    - "Ai đạo diễn phim The Dark Knight?" -> ("director", "The Dark Knight")
+    - "Phim Mai của Trấn Thành là phim gì?" -> ("overview", "Mai")
+    Trả về `(None, None)` nếu đây là câu tìm/gợi ý phim hoặc câu ngoài chủ đề.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return None, None
+    folded = fold_text(raw)
+    if _SEARCH_LEAD_RE.search(folded):
+        return None, None
+    # "phim dài 90 phút" / "phim hài khoảng 90 phút" có số phút cụ thể -> tìm phim, không phải hỏi thời lượng
+    if re.search(r"\b\d{2,3}\s*(?:phut|p|min)\b|\b\d+(?:[\.,]\d+)?\s*(?:tieng|gio)\b", folded):
+        return None, None
+
+    matched_aspect: str | None = None
+    for aspect, pat in _MOVIE_INFO_PATTERNS:
+        if pat.search(folded):
+            matched_aspect = aspect
+            break
+    if matched_aspect is None:
+        return None, None
+
+    # Rút tên phim ứng viên bằng cách gỡ cụm từ hỏi + từ dẫn
+    cleaned = raw
+    for pat in _INFO_STRIP_PATTERNS:
+        cleaned = pat.sub(" ", cleaned)
+    cleaned = re.sub(r"[?!.,;\"'«»]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = re.sub(r"(?i)^(?:bộ\s+phim|phim|của|về|cho|xem)\s+", "", cleaned).strip()
+    cleaned = re.sub(r"(?i)\s+(?:của|về|phim)$", "", cleaned).strip()
+    # Nếu dạng "Mai của Trấn Thành" -> tách tên phim "Mai" trước "của <Tên người>"
+    by_person = re.split(r"(?i)\s+của\s+", cleaned, maxsplit=1)
+    if len(by_person) == 2 and by_person[0].strip():
+        cleaned = by_person[0].strip()
+
+    title_hint = cleaned if len(cleaned) >= 2 and cleaned.lower() not in NOT_TITLES else None
+    return matched_aspect, title_hint
+
+
 # ---------- Câu ngoài chủ đề ----------
 def is_off_topic(text: str) -> bool:
     """Câu không nhắc gì tới phim. Chỉ gọi khi chưa tách được thể loại, tâm trạng, tên phim hay tên người."""

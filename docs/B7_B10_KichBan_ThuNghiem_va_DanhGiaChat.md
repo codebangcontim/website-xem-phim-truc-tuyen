@@ -85,3 +85,32 @@
 .\.venv\Scripts\python.exe -m ml.eval_chat_b10
 ```
 Script sẽ xuất bảng kết quả đầy đủ (tỷ lệ phim trong kho, ý định tách được, độ trễ ms, top 5 phim trả về) tại `ml/reports/b10_chat_evaluation.md` và `ml/reports/b10_chat_evaluation.csv` để nhóm chấm thêm cột điểm liên quan (1–5) trong buổi thử nghiệm.
+
+---
+
+## Phần 3 – Bộ 12 Kịch bản Kiểm thử Chat AI 3 Luồng (`T01–T12`)
+
+Để tránh việc chatbot trả lời cứng nhắc khi người dùng chào hỏi/cảm ơn hoặc trả lạc đề sang danh sách 5 phim khi người dùng chỉ hỏi thông tin một bộ phim cụ thể, Chat AI (`ml/chat_query.py`, `ml/chat.py`) được tổ chức theo **bộ định tuyến 3 luồng**:
+
+1. **`khac` (Xã giao & Ngoài chủ đề):** chào hỏi (`greeting`), cảm ơn (`thanks`), tạm biệt (`farewell`) và câu hỏi ngoài chủ đề phim → phản hồi ngắn gọn, lịch sự, **0 thẻ phim**, không gọi LLM.
+2. **`thong_tin_phim` (Hỏi đáp sự kiện 1 phim từ CSDL):** nhận diện câu hỏi về thời lượng, đạo diễn, diễn viên, năm ra mắt, thể loại, điểm đánh giá, tóm tắt → đối chiếu cứng vào kho phim, trả lời theo dữ liệu thật kèm **1 thẻ phim**; nếu phim không có trong kho thì báo rõ và trả **0 thẻ phim**, không gọi LLM bịa nội dung.
+3. **`tim_phim` (Gợi ý & tìm kiếm RAG 5 bước):** giữ nguyên bộ lọc thể loại, tâm trạng, thời lượng, năm, đạo diễn/diễn viên, phim tham chiếu và xếp hạng cá nhân hoá LightGBM → trả tối đa **5 thẻ phim** 100% có trong kho.
+
+### 3.1. Kết quả kiểm thử tự động (`pytest tests/test_chat_queries.py`)
+
+| ID | Câu hỏi | Luồng kỳ vọng | Kết quả thực tế trên hệ thống | Đánh giá |
+| :-: | :--- | :---: | :--- | :-: |
+| **T01** | *"Chào bạn"* | `khac` | Lời chào thân thiện + mời tìm/hỏi phim, **0 thẻ phim** | **Đạt** |
+| **T02** | *"Cảm ơn nhé"* | `khac` | Lời đáp ngắn lịch sự, **0 thẻ phim** | **Đạt** |
+| **T03** | *"Hôm nay trời đẹp không"* | `khac` | Từ chối lịch sự, mời tìm phim, **0 thẻ phim** | **Đạt** |
+| **T04** | *"Phim hài nhẹ nhàng khoảng 90 phút"* | `tim_phim` | Đủ **5 thẻ** phim hài có thời lượng phù hợp (`82–94 phút`) | **Đạt** |
+| **T05** | *"Phim giống The Matrix"* | `tim_phim` | Đủ **5/5 thẻ** kèm lý do *"nội dung gần với «The Matrix»"* | **Đạt** |
+| **T06** | *"Mình chỉ rảnh 85 phút"* | `tim_phim` | Đủ **5 thẻ** đều dưới 85 phút (`80–84 phút`) | **Đạt** |
+| **T07** | *"Inception dài bao lâu?"* | `thong_tin_phim` | Nêu đúng `148 phút (2 tiếng 28 phút)` theo CSDL, **1 thẻ** *Inception* | **Đạt** |
+| **T08** | *"Phim Mai của Trấn Thành là phim gì?"* | `thong_tin_phim` | Báo rõ kho chưa có thông tin phim «Mai» (của Trấn Thành), không bịa, **0 thẻ** | **Đạt** |
+| **T09** | *"Ai đạo diễn phim The Dark Knight?"* | `thong_tin_phim` | Trả lời đúng `Christopher Nolan` theo CSDL, **1 thẻ** *The Dark Knight* | **Đạt** |
+| **T10** | *"Gợi ý phim Avengers: Secret Wars 2027"* | `tim_phim` | Báo kho chưa có phim này, chỉ trả **5 thẻ** phim Marvel có thật trong kho | **Đạt** |
+| **T11** | Hỏi 11 câu liên tiếp | `chặn giới hạn` | Chặn `rate_limited`, báo số giây cần chờ, **0 thẻ phim** | **Đạt** |
+| **T12** | Tắt mạng / tắt key Gemini, hỏi T01, T04, T07 | `dự phòng` | Phân loại đúng cả 3 luồng, trả lời mượt bằng luật/template, không lỗi | **Đạt** |
+
+- **Tổng kết kiểm thử tự động toàn bộ dự án:** `118` ca `pytest` (trong đó `58` ca trong `tests/test_chat_queries.py` và `8` ca trong `tests/test_member_b.py` đều đạt 100%) + `5/5` ca Vitest giao diện.

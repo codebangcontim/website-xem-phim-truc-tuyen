@@ -239,3 +239,112 @@ def test_llm_is_told_it_only_sees_a_few_movies(monkeypatch):
     assert "TUYỆT ĐỐI không nói kho có hay không có" in prompts[1]
     assert "đừng nhắc lại: Kho CineMatch chưa có phim «Mai»" in prompts[1]
     assert '"year": 2010' in prompts[1] and '"director": "Christopher Nolan"' in prompts[1]
+
+
+# ---------- 5. Bộ kịch bản kiểm thử 3 luồng T01–T12 (khac / tim_phim / thong_tin_phim) ----------
+def test_t01_t02_t03_smalltalk_and_offtopic(client):
+    # T01: Lời chào -> khac, 0 thẻ phim
+    r1 = ask(client, "Chào bạn")
+    assert r1["ok"] and r1["intent"]["intent_type"] == "khac" and r1["intent"]["smalltalk"] == "greeting"
+    assert r1["movies"] == [] and "Chào" in r1["reply"]
+
+    # T02: Cảm ơn -> khac, lời đáp ngắn, 0 thẻ phim
+    r2 = ask(client, "Cảm ơn nhé")
+    assert r2["ok"] and r2["intent"]["intent_type"] == "khac" and r2["intent"]["smalltalk"] == "thanks"
+    assert r2["movies"] == [] and "Không có gì" in r2["reply"]
+
+    # T03: Ngoài chủ đề -> khac, từ chối lịch sự, 0 thẻ phim
+    r3 = ask(client, "Hôm nay trời đẹp không")
+    assert r3["ok"] and r3["intent"]["intent_type"] == "khac" and r3["intent"]["smalltalk"] is None
+    assert r3["movies"] == [] and "chỉ giúp tìm phim" in r3["reply"]
+
+
+def test_t04_t05_t06_t10_movie_search_scenarios(client):
+    # T04: Phim hài nhẹ nhàng khoảng 90 phút -> đủ 5 thẻ phim hài phù hợp thời lượng
+    r4 = ask(client, "Phim hài nhẹ nhàng khoảng 90 phút")
+    assert r4["ok"] and r4["intent"]["intent_type"] == "tim_phim" and len(r4["movies"]) == 5
+    assert all("Comedy" in m["genres"] for m in r4["movies"])
+
+    # T05: Phim giống The Matrix -> 5 thẻ phim đều có lý do gần với The Matrix
+    r5 = ask(client, "Phim giống The Matrix")
+    assert r5["ok"] and r5["intent"]["intent_type"] == "tim_phim" and len(r5["movies"]) == 5
+    assert all("nội dung gần với «The Matrix»" in (m.get("reason") or "") for m in r5["movies"])
+
+    # T06: Mình chỉ rảnh 85 phút -> 5 thẻ phim dưới/sát 85 phút
+    r6 = ask(client, "Mình chỉ rảnh 85 phút")
+    assert r6["ok"] and r6["intent"]["intent_type"] == "tim_phim" and len(r6["movies"]) == 5
+    assert all((m.get("runtime") or 0) <= 85 for m in r6["movies"])
+
+    # T10: Phim chưa có năm 2027 -> không bịa, chỉ trả phim trong kho
+    r10 = ask(client, "Gợi ý phim Avengers: Secret Wars 2027")
+    assert r10["ok"] and r10["intent"]["intent_type"] == "tim_phim" and len(r10["movies"]) == 5
+    assert "chưa có phim «Avengers: Secret Wars 2027»" in r10["reply"]
+    assert r10["in_catalog_rate"] == 1.0
+
+
+def test_t07_t08_t09_movie_info_qa(client):
+    # T07: Inception dài bao lâu? -> nêu đúng thời lượng theo CSDL, đúng 1 thẻ Inception
+    r7 = ask(client, "Inception dài bao lâu?")
+    assert r7["ok"] and r7["intent"]["intent_type"] == "thong_tin_phim"
+    assert len(r7["movies"]) == 1 and "Inception" in r7["movies"][0]["title"]
+    assert "148 phút" in r7["reply"]
+
+    # T08: Phim Mai của Trấn Thành là phim gì? -> báo chưa có, không bịa, 0 thẻ phim
+    r8 = ask(client, "Phim Mai của Trấn Thành là phim gì?")
+    assert r8["ok"] and r8["intent"]["intent_type"] == "thong_tin_phim"
+    assert r8["movies"] == [] and "chưa có thông tin phim «Mai»" in r8["reply"]
+
+    # T09: Ai đạo diễn phim The Dark Knight? -> trả lời theo CSDL, đúng 1 thẻ phim
+    r9 = ask(client, "Ai đạo diễn phim The Dark Knight?")
+    assert r9["ok"] and r9["intent"]["intent_type"] == "thong_tin_phim"
+    assert len(r9["movies"]) == 1 and "Dark Knight" in r9["movies"][0]["title"]
+    assert "Christopher Nolan" in r9["reply"]
+
+    # Bổ sung: hỏi năm ra mắt & diễn viên
+    r_year = ask(client, "Toy Story ra mắt năm nào?")
+    assert r_year["intent"]["intent_type"] == "thong_tin_phim" and len(r_year["movies"]) == 1 and "1995" in r_year["reply"]
+    r_cast = ask(client, "Ai đóng phim The Matrix?")
+    assert r_cast["intent"]["intent_type"] == "thong_tin_phim" and len(r_cast["movies"]) == 1 and "Keanu Reeves" in r_cast["reply"]
+
+
+def test_t08_same_title_different_director_info_returns_empty():
+    res = engine_ask("Phim Parasite của Bong Joon-ho là phim gì?")
+    assert res["intent"]["intent_type"] == "thong_tin_phim"
+    assert res["movies"] == [] and "chưa có thông tin phim «Parasite»" in res["reply"]
+
+
+def test_t11_rate_limit_blocks_11th_request():
+    engine = CineMatchChatEngine(catalog_movies=MOVIES, rate_limiter=ChatRateLimiter(max_per_minute=10))
+    for _ in range(10):
+        res = engine.ask("phim hành động", use_llm=False, user_rate_key="t11_tester")
+        assert res["ok"] is True
+    blocked = engine.ask("phim hành động", use_llm=False, user_rate_key="t11_tester")
+    assert blocked["ok"] is False and blocked["fallback_used"] == "rate_limited" and blocked["movies"] == []
+
+
+def test_t12_offline_and_no_key_fallback(monkeypatch):
+    import requests
+
+    # 1. Không có key Gemini/OpenAI
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+
+    r1 = engine_ask("Chào bạn", use_llm=True)
+    r4 = engine_ask("Phim hài nhẹ nhàng khoảng 90 phút", use_llm=True)
+    r7 = engine_ask("Inception dài bao lâu?", use_llm=True)
+    assert r1["ok"] and r1["intent"]["intent_type"] == "khac" and r1["movies"] == [] and "Chào" in r1["reply"]
+    assert r4["ok"] and r4["intent"]["intent_type"] == "tim_phim" and len(r4["movies"]) > 0
+    assert r7["ok"] and r7["intent"]["intent_type"] == "thong_tin_phim" and len(r7["movies"]) == 1 and "120 phút" in r7["reply"]
+
+    # 2. Có key nhưng mất mạng -> tự fallback mượt mà, không lỗi
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+    monkeypatch.setattr(chat_module.requests, "post", lambda *a, **k: (_ for _ in ()).throw(requests.ConnectionError("offline")))
+    r7_off = engine_ask("Inception dài bao lâu?", use_llm=True)
+    assert r7_off["ok"] and r7_off["intent"]["intent_type"] == "thong_tin_phim" and len(r7_off["movies"]) == 1 and "120 phút" in r7_off["reply"]
+
+
+def test_movie_info_never_calls_llm_when_missing(monkeypatch):
+    monkeypatch.setattr(chat_module, "_call_external_llm_json", lambda *a, **k: ({}, None))
+    res = engine_ask("Phim Mai của Trấn Thành là phim gì?", use_llm=True)
+    assert res["movies"] == [] and "chưa có thông tin phim «Mai»" in res["reply"]

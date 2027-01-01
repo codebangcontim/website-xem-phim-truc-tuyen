@@ -305,16 +305,16 @@ Một mô hình có điểm trung bình cao vẫn chưa đạt yêu cầu nếu 
 
 ---
 
-### 5.5. Trang Hệ thống trong khu quản trị (`/admin/system`)
+### 5.5. Giao diện giám sát, quản lý phiên bản & huấn luyện lại trong khu quản trị (`/admin/retrain`)
 *(Áp dụng kiến thức Chương 1 – Tính minh bạch của vòng đời & Task C9)*
 
-Để Trụ cột 2 không chỉ nằm trên giấy báo cáo hay script offline mà hiện diện trực quan ngay trên sản phẩm Web, nhóm xây dựng **Trang Hệ thống** trong cổng quản trị tại đường dẫn `/admin/system` (`frontend/src/pages/SystemModelDashboard.jsx`, bọc trong `AdminLayout` của Thành viên B). Quy trình đồng bộ dữ liệu gồm 3 tầng khép kín:
+Để Trụ cột 2 không chỉ nằm trên giấy báo cáo hay script offline mà hiện diện trực quan ngay trên sản phẩm Web, hệ thống tổ chức đồng bộ dữ liệu vòng đời mô hình gồm 3 tầng khép kín và tập trung toàn bộ khu quản trị tại Backend SQLAdmin (`/admin/retrain`, thay thế trang quản trị React cũ `/admin/system` ở giai đoạn hợp nhất toàn nhóm):
 1. **Xuất báo cáo chuẩn hoá (`ml/experiments/export_system_report.py`):** Sau mỗi chu kỳ chạy thực nghiệm `python -m ml.run_all_c`, script tự động hợp nhất toàn bộ siêu dữ liệu phiên bản (`C5`), bảng 5 phương pháp (`C6`), chuỗi phát lại `v1 → v4` (`C7`) và phân bố lỗi (`C8`) vào một tệp duy nhất **`models/system_report.json`**.
-2. **Cung cấp API giám sát & thao tác (`backend/api/system_models.py`):** Mở 3 endpoint REST cho khu quản trị:
-   - `GET /api/system/models/report`: đọc và trả toàn bộ `system_report.json` kèm `loaded_in_memory_version` đang phục vụ thực tế trong RAM FastAPI.
+2. **Cung cấp API giám sát & thao tác (`backend/api/system_models.py`, bảo vệ bởi phiên quản trị `require_admin_session`):**
+   - `GET /api/system/models` và `GET /api/system/models/report`: đọc trạng thái vòng đời, toàn bộ `system_report.json` kèm `loaded_in_memory_version` đang phục vụ thực tế trong RAM FastAPI.
    - `GET /api/system/models/verify/{version}`: kích hoạt trực tiếp **Smoke Test** trên 3 mẫu chuẩn cho phiên bản quản trị viên chọn.
-   - `POST /api/system/models/reload`: thực hiện **nạp nóng (hot-reload)** phiên bản đang kích hoạt mà không cần dừng server.
-3. **Hiển thị trực quan trên giao diện Quản trị (`Recharts`):** Trang `/admin/system` trình bày 6 khu vực tương tác (Bảng 5.8).
+   - `POST /api/system/models/reload` và `POST /api/system/models/retrain`: thực hiện **nạp nóng (hot-reload)** hoặc kích hoạt huấn luyện lại chạy nền từ tương tác thật trong CSDL (kết nối `ml/retrain_pipeline.py` vào `ModelRegistry.register_version()` và `activate_version()`).
+3. **Hiển thị trực quan trên khu quản trị:** Giai đoạn phát triển Trụ cột 2 đã xây dựng bảng điều khiển trực quan hoá `Recharts` cho 6 khu vực C9 (Bảng 5.8, Hình 5.3–5.4); ở bản hợp nhất cuối cùng toàn hệ thống, nhóm thống nhất toàn bộ thao tác vận hành (trạng thái phiên bản đang chạy `v4`, đồng bộ kho phim, tiến độ tương tác hợp lệ `≥ 20` lượt / `≥ 3` người dùng, nút chạy huấn luyện lại nền, bảng phiên bản `v1..v4` / `v5_noisy_candidate`, nút Kích hoạt/Rollback có Smoke Test & Cổng đánh giá, và bảng lịch sử huấn luyện lại) tại trang `/admin/retrain` (`backend/templates/admin_retrain.html`).
 
 **Bảng 5.8.** Các thành phần trực quan trên Trang Hệ thống (`/admin/system`).
 
@@ -360,9 +360,9 @@ Xây dựng hệ thống thông minh thực tế không bao giờ có lời gi�
 ### 1. Tổng kết kết quả đạt được theo 3 Trụ cột
 CineMatch đã hoàn thiện một hệ thống xem phim trực tuyến tích hợp trí tuệ nhân tạo đáp ứng trọn vẹn cả ba vế trong định nghĩa Hệ thống thông minh (Chương 1) cùng quy trình phân tích – thiết kế 8 bước (Chương 3):
 
-- **Trụ cột 1 – Kết nối người dùng với học máy để đạt mục tiêu có ý nghĩa:** Xây dựng thành công kiến trúc khuyến nghị lai 2 tầng (`models/tfidf.pkl` 20.000 đặc trưng TMDB + `PureSVD` → `LightGBM Ranker`) đạt **`NDCG@10 = 0.1211`** (vượt baseline Phim phổ biến **`+64.1%`**), `HR@10 = 48.31%`, kèm lời giải thích SHAP tiếng Việt minh bạch, cơ chế khám phá `8 + 2`, luật cứng lọc độ tuổi an toàn và trợ lý **Chat AI RAG** đảm bảo `100%` phim thuộc kho dữ liệu (`20/20` câu kiểm thử, `0` bịa phim, độ trễ trung bình `20.8 ms`).
-- **Trụ cột 2 – Trí thông minh phát triển và cải thiện theo thời gian:** Thiết lập trọn vẹn vòng đời mô hình trong `ml/registry.py` gồm quản lý phiên bản có metadata, Smoke Test tự động, Cổng đánh giá và nạp nóng. Thí nghiệm phát lại `v1 → v4` chứng minh `NDCG@10` trên tập tương lai cố định tăng liên tục **`+53.9%`** (`0.0737 → 0.1134`), bản mới luôn vượt bản cũ trên mọi đợt và Cổng đánh giá chặn thành công ứng viên nhiễu (`v5_noisy_candidate`). Toàn bộ bằng chứng này được trực quan hoá ngay trên **Trang Hệ thống (`/admin/system`)**.
-- **Trụ cột 3 – Cải thiện bằng cách quan sát người dùng tương tác:** Hoàn thiện CSDL 5 bảng lưu đầy đủ bộ ba *Ngữ cảnh – Hành động – Kết quả* (bao gồm cả `impressions`), cập nhật hồ sơ sở thích & chiếu SVD tức thời, Trang Hồ sơ sở thích (`/me/profile`), khu quản trị CRUD SQLAdmin (`/admin`) tự cập nhật TF-IDF cho phim mới, và đường cong học chứng minh hiệu năng tăng rõ theo số tương tác (`0.0854 → 0.1113 → 0.1370`).
+- **Trụ cột 1 – Kết nối người dùng với học máy để đạt mục tiêu có ý nghĩa:** Xây dựng thành công kiến trúc khuyến nghị lai 2 tầng (`models/tfidf.pkl` 20.000 đặc trưng TMDB + `PureSVD` → `LightGBM Ranker`) đạt **`NDCG@10 = 0.1211`** (vượt baseline Phim phổ biến **`+64.1%`**), `HR@10 = 48.31%`, kèm lời giải thích SHAP tiếng Việt minh bạch, cơ chế khám phá `8 + 2`, luật cứng lọc độ tuổi an toàn và trợ lý **Chat AI RAG 3 luồng** (`khac`, `thong_tin_phim`, `tim_phim`) đảm bảo `100%` phim thuộc kho dữ liệu (`20/20` câu đánh giá B10, `0` bịa phim, độ trễ trung bình `99.5 ms` ở chế độ luật cục bộ; đạt `12/12` kịch bản giao tiếp – hỏi đáp phim – dự phòng `T01–T12`).
+- **Trụ cột 2 – Trí thông minh phát triển và cải thiện theo thời gian:** Thiết lập trọn vẹn vòng đời mô hình trong `ml/registry.py` gồm quản lý phiên bản có metadata, Smoke Test tự động, Cổng đánh giá, nạp nóng và quay lui (`activate_version`). Thí nghiệm phát lại `v1 → v4` chứng minh `NDCG@10` trên tập tương lai cố định tăng liên tục **`+53.9%`** (`0.0737 → 0.1134`), bản mới luôn vượt bản cũ trên mọi đợt và Cổng đánh giá chặn thành công ứng viên nhiễu (`v5_noisy_candidate`). Toàn bộ vòng đời được vận hành trực tiếp trên khu quản trị **`/admin/retrain`**.
+- **Trụ cột 3 – Cải thiện bằng cách quan sát người dùng tương tác:** Hoàn thiện CSDL **6 bảng** (`users`, `user_settings`, `movies`, `impressions`, `interactions`, `movie_drafts`) lưu đầy đủ bộ ba *Ngữ cảnh – Hành động – Kết quả*, cập nhật hồ sơ sở thích & chiếu SVD tức thời, Trang Hồ sơ sở thích (`/me/profile`), khu quản trị CRUD SQLAdmin (`/admin`) tự cập nhật TF-IDF cho phim mới, luồng huấn luyện lại từ tương tác thật trên web (`ml/retrain_pipeline.py`), và đường cong học A6 trên bản `v4` chứng minh hiệu năng tăng rõ theo số tương tác (`0.0764 → 0.1052 → 0.1288` ở các nhóm `6–20 / 21–50 / >50` phim).
 
 ### 2. Đối chiếu trung thực các mục tiêu đã đặt ra (Đạt / Chưa đạt)
 
@@ -376,13 +376,13 @@ CineMatch đã hoàn thiện một hệ thống xem phim trực tuyến tích h�
 | Độ phủ kho phim chống buồng vang | `Coverage` (đơn phiên trên 592 user) | `≥ 30%` kho phim | **`10.28%`** (tăng `2.14×` so với không khám phá) | **CHƯA ĐẠT** *(có phân tích nguyên nhân)* |
 | Trí thông minh cải thiện theo thời gian | `NDCG@10` (`v1 → v4`, Đợt 5) | Tăng dần & Cổng chặn bản kém | **`+53.9%`** (`0.0737 → 0.1134`); chặn `v5_noisy` | **ĐẠT** |
 | An toàn đề xuất sai gu | Tỷ lệ False Positive (`≤ 2.5` sao) | Giảm thiểu tối đa | **`0.29%`** (`17 / 5.920` lượt hiển thị) | **ĐẠT** |
-| Chat AI không bịa phim ngoài kho | Tỷ lệ phim tồn tại trong CSDL (B10) | `100%` | **`100.0%`** (`100 / 100` phim trên 20 câu mẫu) | **ĐẠT** |
+| Chat AI không bịa phim & đúng 3 luồng | Tỷ lệ phim trong kho (B10); bộ `T01–T12` | `100%`; đạt `12/12` | **`100.0%`** (`100/100`); **`12/12` đạt** (`T01–T12`) | **ĐẠT** |
 | Tìm phim nhanh & Mức độ hữu ích | Thời gian tìm phim; điểm khảo sát | `< 60 giây`; `≥ 3,5 / 5` | *[Cập nhật sau buổi thử nghiệm B7 với 5–10 người]* | *Đang hoàn tất B7* |
 
 ### 3. Hạn chế còn tồn tại và Hướng phát triển
-- **Hạn chế:** (1) Dữ liệu MovieLens mang đặc trưng lịch sử và thị hiếu quốc tế (tới năm 2018), chưa phản ánh đầy đủ hành vi người xem Việt Nam hiện đại; (2) Độ phủ `Coverage` đơn phiên đạt `10.28%` (chưa đạt ngưỡng `30%` do quy mô kho `9.734` phim gấp hơn 16 lần số người dùng kiểm thử) và mô hình thuần xếp hạng vẫn ưu tiên nhóm phim phổ biến hơn phim đuôi dài; (3) Quá trình huấn luyện lại hiện kích hoạt theo kịch bản định kỳ chứ chưa tự động hoá thành tác vụ nền theo ngưỡng số lượng tương tác mới trong CSDL Web.
+- **Hạn chế:** (1) Dữ liệu MovieLens mang đặc trưng lịch sử và thị hiếu quốc tế (tới năm 2018), chưa phản ánh đầy đủ hành vi người xem Việt Nam hiện đại; (2) Độ phủ `Coverage` đơn phiên đạt `10.28%` (chưa đạt ngưỡng `30%` do quy mô kho `9.734` phim gấp hơn 16 lần số người dùng kiểm thử) và mô hình thuần xếp hạng vẫn ưu tiên nhóm phim phổ biến hơn phim đuôi dài; (3) Ngưỡng `20` tương tác hợp lệ (`≥ 3` người dùng) trên trang `/admin/retrain` hiện chỉ phù hợp giai đoạn kiểm thử quy trình và việc huấn luyện lại vẫn chạy chung tiến trình máy chủ web.
 - **Hướng phát triển:**
-  1. **Tự động hoá vòng lặp huấn luyện lại từ CSDL thật:** Kết nối bảng `interactions` và `impressions` trong PostgreSQL vào bộ lập lịch chạy nền (`Celery` / cron), tự động gộp phản hồi người dùng thật + phản hồi Chat AI để huấn luyện phiên bản `v5, v6...` và đi qua Cổng đánh giá.
+  1. **Tách tiến trình huấn luyện lại & nâng ngưỡng vận hành:** Đưa tác vụ huấn luyện lại nền sang worker độc lập (`Celery` / cron), nâng ngưỡng tương tác đủ ý nghĩa thống kê và bổ sung bước phát hiện tài khoản bất thường trước khi đưa tương tác mới vào huấn luyện.
   2. **Nâng cao khả năng phát hiện phim đuôi dài (Long-tail) & Coverage:** Bổ sung tầng biểu diễn ngữ nghĩa câu (*sentence embeddings*) cho tóm tắt TMDB và áp dụng cơ chế tái xếp hạng đa dạng (*MMR – Maximal Marginal Relevance*) để nâng `Coverage` vượt `30%`.
   3. **Học ngữ cảnh và thử nghiệm A/B trực tuyến:** Khi thu thập đủ dữ liệu thật gắn thời gian rảnh và phiên xem theo khung giờ, đưa các đặc trưng ngữ cảnh vào huấn luyện trực tiếp trong LightGBM và triển khai thử nghiệm A/B phân luồng người dùng giữa hai phiên bản mô hình song song.
 
