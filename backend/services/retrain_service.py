@@ -55,6 +55,7 @@ def _eligible_conditions() -> tuple[Any, ...]:
     from backend.db.models import Interaction
 
     return (
+        Interaction.user_id.is_not(None),
         Interaction.exclude_from_recommendation.is_(False),
         Interaction.signal_weight > 0,
         Interaction.action.notin_(TRAINABLE_ACTION_EXCLUDES),
