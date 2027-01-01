@@ -421,54 +421,37 @@ a.pf-activity__text {
 }
 
 /* ---------- Quyền riêng tư ---------- */
-.pf-privacy {
-  list-style: none;
-  margin: 16px 0 0;
-  padding: 0;
-}
-
-.pf-privacy li {
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  gap: 16px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--pf-line);
-  font-size: 15px;
-}
-
-.pf-privacy__name {
-  color: var(--pf-muted);
-}
-
-.pf-danger {
+.pf-activity__head,
+.pf-activity__tools,
+.pf-consent,
+.pf-confirm {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 20px;
+  gap: 12px;
   flex-wrap: wrap;
-  margin-top: 20px;
 }
 
-.pf-danger__title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
+.pf-activity__head {
+  justify-content: space-between;
 }
 
-.pf-danger__confirm {
-  display: flex;
-  gap: 8px;
+.pf-activity__tools {
+  gap: 20px;
 }
 
 .pf-consent {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
+  font-size: 15px;
+  color: var(--pf-muted);
 }
 
-.pf-consent .pf-link {
-  white-space: nowrap;
+.pf-confirm {
+  margin-top: 12px;
+}
+
+.pf-confirm p {
+  margin: 0;
+  flex: 1 1 280px;
+  font-size: 15px;
 }
 
 .pf-switch {
@@ -617,10 +600,6 @@ a.pf-activity__text {
   .pf-shaping__dir {
     font-size: 0;
     gap: 0;
-  }
-  .pf-privacy li {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
   }
 }
 

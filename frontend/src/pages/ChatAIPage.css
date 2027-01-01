@@ -36,14 +36,6 @@
   line-height: 1.15;
 }
 
-.ct-lead {
-  margin: 10px 0 0;
-  max-width: 62ch;
-  font-size: 16px;
-  line-height: 1.6;
-  color: var(--ct-muted);
-}
-
 /* ---------- Câu hỏi mẫu ---------- */
 .ct-prompts {
   list-style: none;

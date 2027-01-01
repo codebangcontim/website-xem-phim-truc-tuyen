@@ -10,10 +10,12 @@ from __future__ import annotations
 import logging
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
 from sqlalchemy import func, select
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 from backend.api.chat import router as chat_router, search_router as chat_search_router
 from backend.api.events import router as events_router
@@ -31,6 +33,8 @@ from backend.db.schema_sync import ensure_movies_columns
 from backend.db.models import Movie
 from backend.db.seed_movies import seed_movies
 from backend.services.inference_service import inference_service
+
+FAVICON_PATH = Path(__file__).resolve().parents[1] / "frontend" / "public" / "favicon.ico"
 
 
 def _seed_movies_if_empty() -> None:
@@ -51,13 +55,14 @@ def _seed_movies_if_empty() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    # Nạp mô hình SVD + LightGBM + Ma trận đặc trưng 1 lần duy nhất khi khởi động dịch vụ
-    inference_service.startup_load()
     # Tạo sẵn các bảng còn thiếu (impressions, interactions, users, user_settings...)
     engine = get_engine()
     Base.metadata.create_all(bind=engine)
-    # Bổ sung cột mới (trailer_id, is_custom) cho bảng movies đã có sẵn
+    # Bổ sung cột mới (trailer_id, is_custom) cho bảng movies đã có sẵn;
+    # phải xong trước khi nạp mô hình vì bước đó đọc bảng movies
     ensure_movies_columns(engine)
+    # Nạp mô hình SVD + LightGBM + Ma trận đặc trưng 1 lần duy nhất khi khởi động dịch vụ
+    inference_service.startup_load()
     _seed_movies_if_empty()
     # Luật: hệ thống luôn có ít nhất một quản trị viên đang hoạt động
     try:
@@ -99,6 +104,12 @@ async def no_store_for_admin(request: Request, call_next):
 def admin_session(name: str = Depends(require_admin_session)) -> dict[str, str]:
     """Giao diện React gọi để biết quản trị viên đã đăng nhập chưa."""
     return {"username": name}
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> FileResponse:
+    """Biểu tượng tab cho /admin và /docs, dùng chung file với frontend."""
+    return FileResponse(FAVICON_PATH)
 
 
 app.include_router(auth_router)

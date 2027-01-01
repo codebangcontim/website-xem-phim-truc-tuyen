@@ -7,8 +7,6 @@ import MovieThumb from "../components/MovieThumb";
 import "./AuthOnboardingPage.css";
 
 const MAX_PICKS = 5;
-const MIN_SUGGESTED = 3;
-const CATALOG_SIZE = "9.734";
 
 // Tường poster phía sau hộp đăng ký: lặp danh mục cho đủ 4 hàng × 10 cột.
 const WALL_POSTERS = [...FEATURED_MOVIES, ...FEATURED_MOVIES]
@@ -54,7 +52,7 @@ function Steps({ step }) {
   );
 }
 
-function Field({ id, label, error, hint, children, ...input }) {
+function Field({ id, label, error, children, ...input }) {
   return (
     <div className="ob-field">
       <label htmlFor={id}>{label}</label>
@@ -62,21 +60,15 @@ function Field({ id, label, error, hint, children, ...input }) {
         <input
           id={id}
           aria-invalid={error ? "true" : undefined}
-          aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
           {...input}
         />
         {children}
       </div>
-      {error ? (
+      {error && (
         <p id={`${id}-error`} className="ob-error">
           {error}
         </p>
-      ) : (
-        hint && (
-          <p id={`${id}-hint`} className="ob-hint">
-            {hint}
-          </p>
-        )
       )}
     </div>
   );
@@ -146,7 +138,6 @@ function AccountForm() {
       type={showPassword ? "text" : "password"}
       autoComplete={isLogin ? "current-password" : "new-password"}
       maxLength={128}
-      hint={isLogin ? null : "Ít nhất 6 ký tự."}
     >
       <button
         type="button"
@@ -184,11 +175,6 @@ function AccountForm() {
         <h1 id="ob-auth-title" className="ob-title">
           {isLogin ? "Đăng nhập CineMatch" : "Đăng ký xem phim trên CineMatch"}
         </h1>
-        <p className="ob-lead ob-rise">
-          {isLogin
-            ? "Top 10, danh sách và phim bạn đã chấm vẫn ở đây."
-            : `Chọn vài phim bạn thích, CineMatch xếp ngay 10 phim hợp gu từ kho ${CATALOG_SIZE} phim.`}
-        </p>
 
         <form key={mode} className="ob-form ob-rise" style={{ "--d": "60ms" }} onSubmit={handleSubmit} noValidate>
           {isLogin ? (
@@ -210,7 +196,6 @@ function AccountForm() {
                   inputMode="numeric"
                   autoComplete="bday-year"
                   maxLength={4}
-                  hint="Để ẩn phim người lớn nếu bạn dưới 18."
                 />
               </div>
               <Field
@@ -223,8 +208,7 @@ function AccountForm() {
               <label className="ob-consent">
                 <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
                 <span>
-                  Cho phép lưu hoạt động xem phim và câu hỏi chat để đề xuất sát gu hơn. Bạn tắt hoặc xoá
-                  được bất cứ lúc nào trong Hồ sơ sở thích.
+                  Cho phép lưu hoạt động xem phim và câu hỏi chat để đề xuất sát gu hơn.
                 </span>
               </label>
             </>
@@ -320,11 +304,6 @@ function PickMovies() {
   };
 
   const nothingPicked = selectedIds.length === 0 && selectedGenres.length === 0;
-  const countNote = limitHit
-    ? "Đã đủ 5 phim. Bỏ chọn một phim để đổi."
-    : selectedIds.length < MIN_SUGGESTED
-      ? `Chọn thêm ${MIN_SUGGESTED - selectedIds.length} phim để Top 10 sát gu hơn.`
-      : "Đủ để tạo Top 10 của bạn.";
 
   return (
     <section className="ob ob-pick ob-enter" aria-labelledby="ob-pick-title">
@@ -333,11 +312,6 @@ function PickMovies() {
         <h1 id="ob-pick-title" className="ob-title">
           Chọn 3 đến 5 phim bạn thích
         </h1>
-        <p className="ob-lead ob-rise">
-          {isFirstTime
-            ? "CineMatch dùng các phim này để xếp Top 10 đầu tiên cho bạn. Thêm thể loại hay xem nếu muốn, hoặc bỏ qua để xem phim phổ biến."
-            : "Phim và thể loại bạn chọn được cộng thêm vào gu hiện tại, Top 10 đổi theo ngay."}
-        </p>
       </div>
 
       <div className="ob-section ob-rise" style={{ "--d": "60ms" }}>
@@ -406,7 +380,7 @@ function PickMovies() {
               <strong>
                 Đã chọn {selectedIds.length} trên {MAX_PICKS} phim
               </strong>
-              <span className="ob-count__note">{countNote}</span>
+              {limitHit && <span className="ob-count__note">Đã đủ {MAX_PICKS} phim. Bỏ chọn một phim để đổi.</span>}
             </div>
           </div>
 

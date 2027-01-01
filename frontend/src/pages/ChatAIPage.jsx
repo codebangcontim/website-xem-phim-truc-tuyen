@@ -226,10 +226,6 @@ export default function ChatAIPage() {
         <h1 id="ct-title" className="ct-title">
           Tìm phim bằng Chat AI
         </h1>
-        <p className="ct-lead">
-          Nói tâm trạng, thời gian rảnh hoặc một phim bạn thích. Chat AI chọn 5 phim có sẵn trong kho
-          CineMatch.
-        </p>
       </header>
 
       {isEmpty ? (

@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 
@@ -138,7 +138,17 @@ def _bind_identity(payload: ChatRequest, current_user: User | None, db: Session)
         payload.birth_year = None
 
 
-def _run_chat(payload: ChatRequest) -> dict[str, Any]:
+def _rate_key(payload: ChatRequest, request: Request) -> str:
+    """
+    Mỗi tài khoản hoặc mỗi địa chỉ mạng có lượt hỏi riêng. Không dùng `session_key`
+    vì khách tự đặt được, đổi khoá là có thêm lượt.
+    """
+    if payload.user_id is not None:
+        return f"user:{payload.user_id}"
+    return f"ip:{request.client.host if request.client else 'unknown'}"
+
+
+def _run_chat(payload: ChatRequest, request: Request) -> dict[str, Any]:
     """Chạy một lượt tìm phim bằng chat (dùng chung cho `/api/chat` và `/chat/search`)."""
     if inference_service.ctx is None:
         inference_service.startup_load()
@@ -161,7 +171,7 @@ def _run_chat(payload: ChatRequest) -> dict[str, Any]:
         user=user_ctx,
         top_n=payload.top_n,
         use_llm=payload.use_llm,
-        user_rate_key=str(payload.user_id or payload.session_key or "guest"),
+        user_rate_key=_rate_key(payload, request),
     )
     if isinstance(res.get("movies"), list):
         attach_posters_to_dicts(res["movies"])
@@ -215,22 +225,24 @@ def _record_chat_query(payload: ChatRequest, result: dict[str, Any]) -> None:
 @router.post("")
 def ask_chat_ai(
     payload: ChatRequest,
+    request: Request,
     current_user: User | None = Depends(get_current_user_optional),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     _bind_identity(payload, current_user, db)
-    return _run_chat(payload)
+    return _run_chat(payload, request)
 
 
 @search_router.post("/search")
 def search_chat_ai(
     payload: ChatRequest,
+    request: Request,
     current_user: User | None = Depends(get_current_user_optional),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Alias A9 cho B: tìm phim bằng ngôn ngữ tự nhiên, dùng chung engine với `/api/chat`."""
     _bind_identity(payload, current_user, db)
-    res = _run_chat(payload)
+    res = _run_chat(payload, request)
     if payload.user_id is None or history_allowed(db, payload.user_id):
         _record_chat_query(payload, res)
     return res

@@ -181,9 +181,6 @@ export default function ProfilePage() {
           <h2 id="pf-taste" className="pf-h2">
             Gu phim của bạn
           </h2>
-          <p className="pf-sub">
-            Đổi ngay sau mỗi lần bạn chấm sao, thêm vào danh sách hay ẩn một phim.
-          </p>
 
           {likedGenres.length === 0 ? (
             <div className="pf-empty">
@@ -221,11 +218,10 @@ export default function ProfilePage() {
           <h2 id="pf-shaping" className="pf-h2">
             Phim định hình gu của bạn
           </h2>
-          <p className="pf-sub">Những phim ảnh hưởng nhiều nhất tới đề xuất bạn đang thấy.</p>
 
           {shapingMovies.length === 0 ? (
             <div className="pf-empty">
-              <p>Chưa có phim nào. Chấm sao hoặc thêm phim vào danh sách để bắt đầu.</p>
+              <p>Chưa có phim nào.</p>
             </div>
           ) : (
             <ol className="pf-shaping">
@@ -269,27 +265,60 @@ export default function ProfilePage() {
         ) : (
           <section className="pf-card pf-card--flat">
             <h2 className="pf-h2">Danh sách của tôi</h2>
-            <p className="pf-sub">
-              Bấm dấu + trên một phim để lưu lại xem sau. Phim bạn lưu cũng giúp đề xuất sát gu hơn.
-            </p>
+            <p className="pf-sub">Chưa có phim nào.</p>
           </section>
         )}
       </div>
 
       {/* ---------- Hoạt động gần đây ---------- */}
       <section className="pf-card" aria-labelledby="pf-activity">
-        <h2 id="pf-activity" className="pf-h2">
-          Hoạt động gần đây
-        </h2>
-        {!historyOn && interactions.length > 0 && (
-          <p className="pf-sub">Lưu lịch sử đang tắt. Dưới đây là hoạt động cũ, bạn có thể xoá ở cuối trang.</p>
+        <div className="pf-activity__head">
+          <h2 id="pf-activity" className="pf-h2">
+            Hoạt động gần đây
+          </h2>
+          <div className="pf-activity__tools">
+            {isAccount && (
+              <label className="pf-consent">
+                Lưu lịch sử
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={historyOn}
+                  className="pf-switch"
+                  onClick={() => setHistoryConsent(!historyOn)}
+                />
+              </label>
+            )}
+            <button
+              type="button"
+              className="pf-btn pf-btn--danger"
+              aria-expanded={confirmClear}
+              onClick={() => setConfirmClear((v) => !v)}
+            >
+              Xoá lịch sử
+            </button>
+          </div>
+        </div>
+        {confirmClear && (
+          <div className="pf-confirm" role="group" aria-label="Xác nhận xoá lịch sử">
+            <p>Xoá cả phim đã chấm, Danh sách của tôi, phim đã ẩn và câu hỏi chat?</p>
+            <button
+              type="button"
+              className="pf-btn pf-btn--danger-solid"
+              onClick={() => {
+                clearHistory();
+                setConfirmClear(false);
+              }}
+            >
+              Xoá hết
+            </button>
+            <button type="button" className="pf-btn pf-btn--ghost" onClick={() => setConfirmClear(false)}>
+              Giữ lại
+            </button>
+          </div>
         )}
         {interactions.length === 0 ? (
-          <p className="pf-sub">
-            {historyOn
-              ? "Chưa có hoạt động nào."
-              : "Lưu lịch sử đang tắt nên hoạt động của bạn không được ghi lại."}
-          </p>
+          <p className="pf-sub">Chưa có hoạt động nào.</p>
         ) : (
           <>
             <ul className="pf-activity">
@@ -329,94 +358,9 @@ export default function ProfilePage() {
         )}
       </section>
 
-      {/* ---------- Quyền riêng tư ---------- */}
-      <section className="pf-card" aria-labelledby="pf-privacy">
-        <h2 id="pf-privacy" className="pf-h2">
-          Quyền riêng tư và dữ liệu
-        </h2>
-        <ul className="pf-privacy">
-          <li>
-            <span className="pf-privacy__name">Lọc theo độ tuổi</span>
-            <span className="pf-privacy__value">
-              {user?.allowAdult
-                ? "Bạn từ 18 tuổi trở lên, được xem mọi phim trong kho."
-                : isAccount && user.birthYear
-                  ? "Bạn dưới 18 tuổi, phim dành cho người lớn được ẩn."
-                  : "Chưa có năm sinh nên phim dành cho người lớn được ẩn."}
-            </span>
-          </li>
-          <li>
-            <span className="pf-privacy__name" id="pf-history-label">
-              Lưu lịch sử để gợi ý
-            </span>
-            <span className="pf-privacy__value pf-consent">
-              <span>
-                {historyOn
-                  ? "Đang bật. Hoạt động và câu hỏi chat được lưu vào tài khoản để chọn phim cho bạn."
-                  : "Đang tắt. Chỉ giữ sao bạn chấm, Danh sách của tôi và phim bạn ẩn."}
-              </span>
-              {isAccount ? (
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={historyOn}
-                  aria-labelledby="pf-history-label"
-                  className="pf-switch"
-                  onClick={() => setHistoryConsent(!historyOn)}
-                />
-              ) : (
-                <Link to="/auth?mode=register" className="pf-link">
-                  Đăng ký để bật
-                </Link>
-              )}
-            </span>
-          </li>
-          <li>
-            <span className="pf-privacy__name">Câu hỏi Chat AI</span>
-            <span className="pf-privacy__value">
-              Có thể được gửi tới dịch vụ AI bên ngoài, không kèm tên, email hay hồ sơ của bạn.
-            </span>
-          </li>
-        </ul>
-
-        <div className="pf-danger">
-          <div>
-            <p className="pf-danger__title">Xoá toàn bộ lịch sử</p>
-            <p className="pf-sub">
-              Xoá phim đã chấm, danh sách, phim đã ẩn và câu hỏi chat. Đề xuất sẽ quay về như lúc mới đăng ký.
-            </p>
-          </div>
-          {!confirmClear ? (
-            <button type="button" className="pf-btn pf-btn--danger" onClick={() => setConfirmClear(true)}>
-              Xoá lịch sử
-            </button>
-          ) : (
-            <div className="pf-danger__confirm" role="group" aria-label="Xác nhận xoá lịch sử">
-              <button
-                type="button"
-                className="pf-btn pf-btn--danger-solid"
-                onClick={() => {
-                  clearHistory();
-                  setConfirmClear(false);
-                }}
-              >
-                Xoá hết lịch sử
-              </button>
-              <button type="button" className="pf-btn pf-btn--ghost" onClick={() => setConfirmClear(false)}>
-                Giữ lại
-              </button>
-            </div>
-          )}
-        </div>
-      </section>
-
       {/* ---------- Chi tiết kỹ thuật (cho demo / báo cáo Trụ cột 3) ---------- */}
       <details className="pf-tech">
         <summary>Chi tiết kỹ thuật: tín hiệu và trọng số</summary>
-        <p className="pf-sub">
-          Mỗi tương tác là một tín hiệu có trọng số (đọc từ <code>ml/config/signal_weights.json</code>), nhân với độ gần đây để cập nhật hồ
-          sơ ngay lập tức.
-        </p>
         <div className="pf-tech__scroll">
           <table>
             <thead>

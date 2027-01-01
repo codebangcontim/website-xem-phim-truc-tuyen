@@ -46,6 +46,7 @@ from wtforms import FloatField, PasswordField, SelectField, SelectMultipleField,
 from backend.auth.admin_session import (
     SESSION_COOKIE,
     SESSION_MAX_AGE,
+    admin_name,
     check_admin_login,
 )
 from backend.auth.security import hash_password, verify_password
@@ -165,7 +166,11 @@ class AdminAuth(AuthenticationBackend):
                 db_session = get_session_factory()()
                 try:
                     row = db_session.scalars(
-                        select(User).where(User.username == username)
+                        select(User).where(
+                            User.username == username,
+                            User.role == "admin",
+                            User.is_active.is_(True),
+                        )
                     ).first()
                     if row is not None:
                         user_id = int(row.user_id)
@@ -173,6 +178,7 @@ class AdminAuth(AuthenticationBackend):
                     db_session.close()
             with _LOGIN_FAILURES_LOCK:
                 _LOGIN_FAILURES.pop(rate_key, None)
+            request.session.pop("admin_user_id", None)  # phiên cũ của tài khoản khác
             if user_id is not None:
                 request.session["admin_user_id"] = int(user_id)
             request.session["admin_username"] = username
@@ -192,19 +198,12 @@ class AdminAuth(AuthenticationBackend):
         return True
 
     async def authenticate(self, request: Request) -> Response | bool:
-        user_id = request.session.get("admin_user_id")
-        if not user_id:
-            return False
-        db_session = get_session_factory()()
+        # Cùng một luật với API quản trị, nên tài khoản .env chưa có trong bảng users vẫn vào được
         try:
-            user = db_session.get(User, int(user_id))
-            if user is None or user.role != "admin" or not bool(user.is_active):
-                return False
-            return True
+            return admin_name(request.session) is not None
         except Exception:
+            logger.exception("Không kiểm tra được phiên quản trị")
             return False
-        finally:
-            db_session.close()
 
 
 # ---------------------------------------------------------------------------
@@ -644,14 +643,12 @@ class ViOperationFilter(OperationColumnFilter):
         title: str | None = None,
         parameter_name: str | None = None,
         icon: str = "",
-        help_text: str = "",
         operations: list[str] | None = None,
         operation_labels: dict[str, str] | None = None,
         placeholder: str = "",
     ) -> None:
         super().__init__(column, title=title, parameter_name=parameter_name)  # type: ignore[arg-type]
         self.icon = icon
-        self.help_text = help_text
         self._allowed_operations = operations
         self._operation_labels = operation_labels or {}
         self.placeholder = placeholder or "Nhập giá trị"
@@ -679,12 +676,10 @@ class ViBooleanFilter(BooleanFilter):
         title: str | None = None,
         parameter_name: str | None = None,
         icon: str = "",
-        help_text: str = "",
         **kwargs: object,
     ) -> None:
         super().__init__(column, title=title, parameter_name=parameter_name, **kwargs)  # type: ignore[arg-type]
         self.icon = icon
-        self.help_text = help_text
 
     async def lookups(self, request: Request, model: object, run_query: object) -> list[tuple[str, str]]:
         return [("all", "Tất cả"), ("true", "Có"), ("false", "Không")]
@@ -700,12 +695,10 @@ class ViStaticValuesFilter(StaticValuesFilter):
         title: str | None = None,
         parameter_name: str | None = None,
         icon: str = "",
-        help_text: str = "",
         **kwargs: object,
     ) -> None:
         super().__init__(column, values, title=title, parameter_name=parameter_name, **kwargs)  # type: ignore[arg-type]
         self.icon = icon
-        self.help_text = help_text
 
     async def lookups(self, request: Request, model: object, run_query: object) -> list[tuple[str, str]]:
         return [("__all", "Tất cả")] + list(self.values)
@@ -748,7 +741,6 @@ class MovieAdmin(ModelView, model=Movie):
             Movie.title,
             title="Tên phim",
             icon="fa-solid fa-film",
-            help_text="Tìm tên phim chứa cụm từ bạn nhập.",
             operations=["contains", "equals", "starts_with"],
             operation_labels={"contains": "Chứa", "equals": "Bằng chính xác", "starts_with": "Bắt đầu bằng"},
             placeholder="Nhập tên phim",
@@ -757,7 +749,6 @@ class MovieAdmin(ModelView, model=Movie):
             Movie.movie_id,
             title="Mã phim",
             icon="fa-solid fa-hashtag",
-            help_text="Nhập mã phim chính xác hoặc lọc theo khoảng mã phim.",
             operations=["equals", "greater_than", "less_than"],
             operation_labels={"equals": "Bằng mã", "greater_than": "Lớn hơn mã", "less_than": "Nhỏ hơn mã"},
             placeholder="Nhập mã phim",
@@ -766,7 +757,6 @@ class MovieAdmin(ModelView, model=Movie):
             Movie.year,
             title="Năm phát hành",
             icon="fa-solid fa-calendar-days",
-            help_text="Lọc theo năm phát hành. Chọn 'Sau năm' 2000 để tìm phim từ sau năm 2000, 'Trước năm' 1990 để tìm phim cũ hơn, 'Đúng năm' để tìm đúng một năm.",
             operation_labels={"equals": "Đúng năm", "greater_than": "Sau năm", "less_than": "Trước năm"},
             placeholder="Nhập năm (vd: 2000)",
         ),
@@ -774,7 +764,6 @@ class MovieAdmin(ModelView, model=Movie):
             Movie.vote_average,
             title="Điểm đánh giá",
             icon="fa-solid fa-star",
-            help_text="Điểm trung bình từ 0 đến 10. Chọn 'Cao hơn' 7 để tìm phim được đánh giá cao, 'Thấp hơn' 5 để tìm phim điểm thấp.",
             operation_labels={"equals": "Bằng", "greater_than": "Cao hơn", "less_than": "Thấp hơn"},
             placeholder="Nhập điểm 0–10 (vd: 7)",
         ),
@@ -782,7 +771,6 @@ class MovieAdmin(ModelView, model=Movie):
             Movie.runtime,
             title="Thời lượng (phút)",
             icon="fa-solid fa-clock",
-            help_text="Thời lượng phim tính bằng phút. Chọn 'Dài hơn' 120 để tìm phim dài hơn 2 giờ, 'Ngắn hơn' 90 để tìm phim ngắn.",
             operation_labels={"equals": "Bằng", "greater_than": "Dài hơn", "less_than": "Ngắn hơn"},
             placeholder="Nhập số phút (vd: 120)",
         ),
@@ -790,7 +778,6 @@ class MovieAdmin(ModelView, model=Movie):
             Movie.genres_all,
             title="Thể loại",
             icon="fa-solid fa-tags",
-            help_text="Nhập mã thể loại tiếng Anh để lọc, ví dụ Family, Drama, Comedy hoặc Action.",
             operations=["contains"],
             operation_labels={"contains": "Có thể loại"},
             placeholder="Nhập thể loại (vd: Family)",
@@ -799,13 +786,11 @@ class MovieAdmin(ModelView, model=Movie):
             Movie.adult,
             title="Phim người lớn",
             icon="fa-solid fa-triangle-exclamation",
-            help_text="Chọn 'Không' để ẩn phim dành cho người lớn; chọn 'Có' để chỉ hiện các phim đó.",
         ),
         ViBooleanFilter(
             Movie.tmdb_matched,
             title="Khớp TMDB",
             icon="fa-solid fa-link",
-            help_text="'Có' = phim đã khớp dữ liệu TMDB; 'Không' = phim chưa khớp, thông tin có thể chưa đầy đủ.",
         ),
     ]
     column_sortable_list = [
@@ -846,56 +831,12 @@ class MovieAdmin(ModelView, model=Movie):
         Movie.tmdb_id,
         Movie.imdb_id,
     ]
-    # Gợi ý ngắn dưới từng ô trong biểu mẫu thêm/sửa phim
-    form_args = {
-        "movie_id": {
-            "description": "Tự động điền theo mã lớn nhất + 1, không cần nhập.",
-        },
-        "title": {
-            "description": "Tên phim hiển thị trên trang chủ và trang chi tiết.",
-        },
-        "year": {
-            "description": "Năm phát hành, ví dụ 2026.",
-        },
-        "runtime": {
-            "description": "Thời lượng tính bằng phút, ví dụ 120.",
-        },
-        "vote_average": {
-            "description": "Điểm trung bình từ 0 đến 10. Để trống sẽ hiển thị 4.0 khi chưa có đánh giá.",
-        },
-        "adult": {
-            "description": "Tick nếu là phim người lớn (18+); phim bị ẩn với tài khoản chưa cho phép.",
-        },
-        "cast": {
-            "description": "Nhiều diễn viên cách nhau bằng dấu phẩy.",
-        },
-        "poster_path": {
-            "description": (
-                "Dán link ảnh poster đầy đủ (https://...) hoặc đường dẫn TMDB dạng /abc.jpg. "
-                "Để trống: hệ thống tự tìm poster theo tên phim."
-            ),
-        },
-        "trailer_id": {
-            "description": (
-                "Dán link YouTube của trailer hoặc mã video 11 ký tự (ví dụ dQw4w9WgXcQ). "
-                "Để trống: trang phim chỉ có nút tìm trailer trên YouTube."
-            ),
-        },
-        "keywords": {
-            "description": "Từ khoá nội dung, cách nhau bằng dấu phẩy. Giúp gợi ý và tìm kiếm theo nội dung tốt hơn.",
-        },
-        "tmdb_id": {
-            "description": "Không bắt buộc. Nhập mã TMDB thì phim tự được đánh dấu 'Khớp TMDB'.",
-        },
-        "imdb_id": {
-            "description": "Không bắt buộc.",
-        },
-        "popularity": {
-            "description": "Không bắt buộc.",
-        },
-        "vote_count": {
-            "description": "Không bắt buộc.",
-        },
+    # Định dạng cần nhập, hiện mờ trong ô khi còn trống
+    form_widget_args = {
+        "cast": {"placeholder": "Cách nhau bằng dấu phẩy"},
+        "keywords": {"placeholder": "Cách nhau bằng dấu phẩy"},
+        "poster_path": {"placeholder": "https://..."},
+        "trailer_id": {"placeholder": "Link YouTube"},
     }
     # Thể loại chỉ dịch sang tiếng Việt lúc hiển thị (không sửa dữ liệu gốc)
     column_formatters = {
@@ -993,17 +934,9 @@ class MovieAdmin(ModelView, model=Movie):
             genres = GenresCheckboxField(
                 label="Thể loại",
                 choices=genre_choices,
-                description=(
-                    "Chọn một hoặc nhiều thể loại (nhãn tiếng Việt, lưu mã gốc trong kho). "
-                    "Muốn thêm thể loại mới thì nhập ở ô bên dưới."
-                ),
             )
             new_genres = StringField(
                 "Thêm thể loại mới",
-                description=(
-                    "Nhập tên thể loại mới, cách nhau bằng dấu phẩy nếu thêm nhiều. "
-                    "Thể loại mới được lưu cùng các thể loại đã chọn và lần sau có sẵn để chọn."
-                ),
                 render_kw={"class": "form-control", "placeholder": "Ví dụ: Anime, Hài gia đình"},
             )
 
@@ -1013,7 +946,6 @@ class MovieAdmin(ModelView, model=Movie):
     async def list_context(self, request: Request) -> dict[str, object]:
         return {
             "title": "Danh sách phim",
-            "subtitle": "Tìm kiếm, lọc, thêm, sửa hoặc xoá phim trong kho. Lưu hoặc xoá sẽ tự cập nhật chỉ mục TF-IDF.",
             "drafts": _draft_rows(),
         }
 
@@ -1026,11 +958,6 @@ class MovieAdmin(ModelView, model=Movie):
         back_query = urlencode(query_items)
         context: dict[str, object] = {
             "title": "Thêm phim mới",
-            "subtitle": (
-                "Nhập các thông tin chính của phim; mục không bắt buộc có thể để trống. "
-                "Mã phim tự điền theo mã lớn nhất + 1 (tính cả bản nháp). "
-                "Lưu xong phim được thêm vào kho, chỉ mục gợi ý và hiện ở hàng 'Phim mới thêm gần đây' trên trang chủ."
-            ),
             "next_movie_id": _next_movie_id(),
             "back_url": str(request.url_for("admin:list", identity="movie"))
             + (f"?{back_query}" if back_query else ""),
@@ -1041,15 +968,9 @@ class MovieAdmin(ModelView, model=Movie):
     async def edit_context(self, request: Request) -> dict[str, object]:
         context: dict[str, object] = {
             "title": "Sửa phim",
-            "subtitle": "Chỉnh sửa thông tin phim. Không đổi được mã phim; lưu xong chỉ mục TF-IDF được cập nhật tự động.",
         }
         context.update(_draft_context(request, "edit"))
         return context
-
-    async def details_context(self, request: Request) -> dict[str, object]:
-        return {
-            "subtitle": "Thông tin đầy đủ của phim trong kho.",
-        }
 
     async def on_model_change(
         self,
@@ -1279,19 +1200,16 @@ class UserAdmin(ModelView, model=User):
             [("user", "Người dùng"), ("admin", "Quản trị viên")],
             title="Vai trò",
             icon="fa-solid fa-user-shield",
-            help_text="Chọn 'Người dùng' để lọc tài khoản thường, 'Quản trị viên' để lọc tài khoản quản trị.",
         ),
         ViBooleanFilter(
             User.is_active,
             title="Đang hoạt động",
             icon="fa-solid fa-toggle-on",
-            help_text="'Có' = tài khoản đang dùng được; 'Không' = tài khoản đã bị khoá.",
         ),
         ViOperationFilter(
             User.created_at,
             title="Tạo lúc",
             icon="fa-solid fa-calendar-plus",
-            help_text="Lọc theo ngày tạo tài khoản, dạng YYYY-MM-DD. Chọn 'Sau ngày' hoặc 'Trước ngày' để lọc theo mốc thời gian, 'Đúng ngày' để lọc một ngày cụ thể.",
             operation_labels={"equals": "Đúng ngày", "greater_than": "Sau ngày", "less_than": "Trước ngày"},
             placeholder="Nhập ngày YYYY-MM-DD (vd: 2026-01-01)",
         ),
@@ -1346,21 +1264,15 @@ class UserAdmin(ModelView, model=User):
             role = SelectField(
                 "Vai trò",
                 choices=[("user", "Người dùng"), ("admin", "Quản trị viên")],
-                description="Chỉ có hai vai trò hợp lệ: 'user' (người dùng thường) hoặc 'admin' (quản trị viên).",
                 render_kw={"class": "form-select"},
             )
             password = PasswordField(
                 "Mật khẩu",
-                description=(
-                    "Bắt buộc khi thêm tài khoản mới. Khi sửa, chỉ nhập nếu muốn đổi mật khẩu; "
-                    "để trống cả hai ô để giữ nguyên. Tối thiểu 6 ký tự."
-                ),
-                render_kw={"class": "form-control", "autocomplete": "new-password"},
+                render_kw={"class": "form-control", "autocomplete": "new-password", "placeholder": "Tối thiểu 6 ký tự"},
             )
             password_confirm = PasswordField(
                 "Nhập lại mật khẩu",
-                description="Nhập lại đúng mật khẩu vừa điền để tránh gõ nhầm.",
-                render_kw={"class": "form-control", "autocomplete": "new-password"},
+                render_kw={"class": "form-control", "autocomplete": "new-password", "placeholder": "Tối thiểu 6 ký tự"},
             )
 
         _UserAdminForm.__name__ = base_form.__name__
@@ -1369,32 +1281,16 @@ class UserAdmin(ModelView, model=User):
     async def list_context(self, request: Request) -> dict[str, object]:
         return {
             "title": "Danh sách người dùng",
-            "subtitle": (
-                "Quản lý tài khoản: vai trò, trạng thái hoạt động, đặt lại mật khẩu. "
-                "Email và họ tên được che bớt ở danh sách; dữ liệu trong CSDL giữ nguyên, xem đầy đủ ở trang chi tiết hoặc sửa. "
-                "Hệ thống luôn giữ ít nhất một quản trị viên đang hoạt động: không thể xoá, "
-                "khoá hay hạ vai trò quản trị viên cuối cùng. Mật khẩu chỉ lưu dạng băm, không hiển thị."
-            ),
         }
 
     async def create_context(self, request: Request) -> dict[str, object]:
         return {
             "title": "Thêm người dùng",
-            "subtitle": "Tạo tài khoản mới. Mật khẩu là bắt buộc, tối thiểu 6 ký tự. Mật khẩu đã lưu không hiển thị.",
         }
 
     async def edit_context(self, request: Request) -> dict[str, object]:
         return {
             "title": "Sửa người dùng",
-            "subtitle": (
-                "Sửa thông tin tài khoản. Muốn đổi mật khẩu thì nhập mật khẩu mới hai lần; "
-                "để trống cả hai ô nếu giữ nguyên. Mật khẩu đã lưu không hiển thị."
-            ),
-        }
-
-    async def details_context(self, request: Request) -> dict[str, object]:
-        return {
-            "subtitle": "Thông tin chi tiết tài khoản người dùng.",
         }
 
     async def on_model_change(
@@ -1515,6 +1411,11 @@ class UserAdmin(ModelView, model=User):
         finally:
             db_session.close()
         await super().delete_model(request, pk)
+        # Lịch sử đã xoá cùng tài khoản (xem models._delete_user_data); bỏ nốt hồ sơ trong bộ nhớ
+        if target is not None:
+            from ml.profile import invalidate_profile
+
+            invalidate_profile(user_id=int(target.user_id))
 
     async def on_model_delete(self, model: User, request: Request, session=None) -> None:
         """Lớp bảo vệ thứ hai: chặn xoá admin cuối cùng ngay trong hook xoá."""
@@ -1543,6 +1444,7 @@ _ACTION_LABELS_VI: dict[str, str] = {
     "complete": "Xem hết",
     "like": "Thích",
     "add_to_list": "Thêm vào danh sách",
+    "remove_from_list": "Bỏ khỏi danh sách",
     "skip": "Bỏ qua",
     "not_interested": "Không quan tâm",
     "dislike": "Không thích",
@@ -1688,7 +1590,6 @@ class StatsAdminView(BaseView):
 
         context = {
             "title": "Thống kê tổng quan",
-            "subtitle": "Số liệu hiện tại của kho phim, người dùng và tín hiệu hành vi",
             "total_movies": total_movies,
             "total_users": total_users,
             "total_impressions": total_impressions,
@@ -2036,7 +1937,6 @@ class RetrainAdminView(BaseView):
 
         context = {
             "title": "Huấn luyện lại mô hình",
-            "subtitle": "Theo dõi tương tác tổng hợp, huấn luyện lại từ dữ liệu thật và quản lý phiên bản mô hình",
             "retrain": retrain,
             "summary": summary,
             "notice": notice,
@@ -2133,11 +2033,10 @@ class AccountAdminView(BaseView):
     @expose("/account", methods=["GET"], identity="account-page")
     async def account_page(self, request: Request) -> Response:
         account = self._load_account(request)
-        if account is None:
-            return RedirectResponse(str(request.url_for("admin:login")), status_code=303)
+        if account is None:  # tài khoản .env không có hồ sơ trong CSDL
+            return RedirectResponse(str(request.url_for("admin:index")), status_code=303)
         context = {
             "title": "Tài khoản của tôi",
-            "subtitle": "Xem thông tin cá nhân và đổi mật khẩu đăng nhập quản trị",
             "account": account,
             "error": None,
             "saved": request.query_params.get("saved") == "1",
@@ -2193,7 +2092,6 @@ class AccountAdminView(BaseView):
 
         context = {
             "title": "Tài khoản của tôi",
-            "subtitle": "Xem thông tin cá nhân và đổi mật khẩu đăng nhập quản trị",
             "account": account,
             "error": error,
             "saved": False,

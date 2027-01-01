@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { fetchMovie, fetchSimilar } from "../api/accountApi";
 import { getSimilarMoviesLocal } from "../api/cinematchApi";
-import { enrichMovieRecord, FEATURED_MOVIE_MAP, GENRE_VI_MAP } from "../data/featuredCatalog";
+import { enrichMovieRecord, GENRE_VI_MAP } from "../data/featuredCatalog";
 import { useUserSession } from "../context/UserSessionContext";
 import MovieCard from "../components/MovieCard";
 import { displayTitle } from "../lib/movieText";
@@ -37,10 +37,9 @@ export default function MovieDetailPage() {
     recordDetailDwell,
   } = useUserSession();
 
-  // 40 phim nổi bật có sẵn tóm tắt tiếng Việt và trailer; phim khác lấy từ kho
+  // Luôn đọc kho để thấy poster, trailer quản trị viên vừa sửa; trong lúc chờ thì hiện bản có sẵn trên máy
   const [remote, setRemote] = useState({ id: null, movie: null });
   useEffect(() => {
-    if (FEATURED_MOVIE_MAP[id]) return undefined;
     let active = true;
     fetchMovie(id)
       .then((m) => active && setRemote({ id, movie: enrichMovieRecord(m) }))
@@ -50,7 +49,7 @@ export default function MovieDetailPage() {
     };
   }, [id]);
   const local = getMovieById(Number(id));
-  const movie = FEATURED_MOVIE_MAP[id] ? local : (remote.id === id && remote.movie) || local;
+  const movie = (remote.id === id && remote.movie) || local;
   const loading = !movie && remote.id !== id;
   const movieId = movie?.movie_id;
   const [hoverStar, setHoverStar] = useState(0);
@@ -231,7 +230,6 @@ export default function MovieDetailPage() {
             <h2 id="md-rate" className="md-h2">
               Đánh giá phim này
             </h2>
-            <p className="md-sub">Top 10 ở trang chủ đổi theo ngay sau khi bạn chấm.</p>
           </div>
 
           <div className="md-stars">
@@ -273,13 +271,6 @@ export default function MovieDetailPage() {
             </button>
           </div>
 
-          <p className="md-note">
-            {historyOn
-              ? "CineMatch ghi lại phim bạn xem kỹ để đề xuất sát gu hơn. "
-              : "Lưu lịch sử đang tắt, lượt xem trang này không được ghi lại. "}
-            <Link to="/me/profile">Xem Hồ sơ sở thích</Link>
-          </p>
-
           {/* Bằng chứng Trụ cột 3 cho demo, thu gọn mặc định */}
           {historyOn && (
             <details className="md-tech">
@@ -288,8 +279,7 @@ export default function MovieDetailPage() {
                 Thời gian ở trang: {dwellSeconds} giây.{" "}
                 {dwellSeconds >= DWELL_SECONDS
                   ? "Đã ghi tín hiệu quan tâm yếu."
-                  : `Đủ ${DWELL_SECONDS} giây sẽ ghi tín hiệu quan tâm yếu.`}{" "}
-                Trọng số máy chủ đã ghi cho từng hành vi nằm ở cuối trang Hồ sơ sở thích.
+                  : `Đủ ${DWELL_SECONDS} giây sẽ ghi tín hiệu quan tâm yếu.`}
               </p>
             </details>
           )}
