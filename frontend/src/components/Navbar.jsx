@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { Menu, Search, X } from "lucide-react";
 import { useUserSession } from "../context/UserSessionContext";
+import { API_BASE_URL } from "../api/accountApi";
 
 const NAV_ITEMS = [
   { to: "/", label: "Trang chủ", end: true },
@@ -104,6 +105,13 @@ export default function Navbar() {
 
         <div className="nf-nav-right">
           {searchForm("nav-search")}
+          <a
+            href={`${API_BASE_URL}/admin`}
+            className="nf-nav-link nf-admin-link"
+            title="Mở khu quản trị (đăng nhập quản trị viên)"
+          >
+            Quản trị
+          </a>
           {account}
         </div>
 
@@ -134,6 +142,13 @@ export default function Navbar() {
               {item.label}
             </NavLink>
           ))}
+          <a
+            href={`${API_BASE_URL}/admin`}
+            className="nf-mobile-link"
+            onClick={closeMenu}
+          >
+            Quản trị
+          </a>
         </nav>
         {account}
       </div>
