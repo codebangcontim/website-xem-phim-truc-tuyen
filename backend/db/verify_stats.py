@@ -31,6 +31,7 @@ _REAL_TFIDF = _ROOT / "models" / "tfidf.pkl"
 
 # CSDL SQLite tạm
 os.environ["DATABASE_URL"] = f"sqlite:///{(_TMP_DIR / 'verify_stats.db').as_posix()}"
+os.environ["AUTO_SEED_MOVIES"] = "0"  # các bước dưới kiểm tra trường hợp kho trống
 
 ADMIN_USER = "admin_verify_stats"
 ADMIN_PASS = "mat_khau_verify_stats"

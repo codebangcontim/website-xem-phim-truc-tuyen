@@ -1,13 +1,23 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { Menu, Search, X } from "lucide-react";
 import { useUserSession } from "../context/UserSessionContext";
 
+const NAV_ITEMS = [
+  { to: "/", label: "Trang chủ", end: true },
+  { to: "/browse", label: "Kho phim" },
+  { to: "/chat", label: "Chat AI" },
+  { to: "/me/profile", label: "Hồ sơ sở thích" },
+];
+
+const linkClass = (base) => ({ isActive }) => `${base} ${isActive ? "active" : ""}`;
+
 export default function Navbar() {
-  const { user, backendStatus } = useUserSession();
+  const { user, isAccount } = useUserSession();
   const [searchText, setSearchText] = useState("");
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const toggleRef = useRef(null);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -18,129 +28,114 @@ export default function Navbar() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  // Đổi trang thì tự thu thanh điều hướng lại
-  useEffect(() => {
-    setMenuOpen(false);
-  }, [location.pathname]);
-
-  // Bấm Esc để thu thanh điều hướng
+  // Khi menu điện thoại mở: khoá cuộn nền, Esc để đóng, tự đóng nếu màn hình đủ rộng
   useEffect(() => {
     if (!menuOpen) return undefined;
+    const wide = window.matchMedia("(min-width: 961px)");
     const onKey = (e) => {
-      if (e.key === "Escape") setMenuOpen(false);
+      if (e.key !== "Escape") return;
+      setMenuOpen(false);
+      toggleRef.current?.focus();
     };
+    const onWide = (e) => e.matches && setMenuOpen(false);
+    const prevOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = "hidden";
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    wide.addEventListener("change", onWide);
+    return () => {
+      document.documentElement.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+      wide.removeEventListener("change", onWide);
+    };
   }, [menuOpen]);
 
-  const isSolid = scrolled || location.pathname !== "/" || menuOpen;
-
+  const isSolid = scrolled || menuOpen || location.pathname !== "/";
   const closeMenu = () => setMenuOpen(false);
 
   const handleSearch = (e) => {
     e.preventDefault();
     const q = searchText.trim();
-    if (q) {
-      navigate(`/?q=${encodeURIComponent(q)}`);
-    } else {
-      navigate("/");
-    }
     closeMenu();
+    setSearchText("");
+    navigate(q ? `/browse?q=${encodeURIComponent(q)}` : "/browse");
   };
 
+  const searchForm = (id) => (
+    <form className="nf-search-form" role="search" onSubmit={handleSearch}>
+      <Search size={16} className="nf-search-icon" aria-hidden="true" />
+      <input
+        id={id}
+        type="search"
+        value={searchText}
+        onChange={(e) => setSearchText(e.target.value)}
+        placeholder="Tìm tên phim, thể loại..."
+        aria-label="Tìm kiếm phim"
+      />
+    </form>
+  );
+
+  const account = isAccount ? (
+    <Link to="/me/profile" className="nf-avatar-btn" onClick={closeMenu} title="Mở hồ sơ của bạn">
+      <span className="nf-avatar-square" aria-hidden="true">
+        {(user.name || "C").charAt(0).toUpperCase()}
+      </span>
+      <span className="nf-avatar-name">{user.name}</span>
+    </Link>
+  ) : (
+    <Link to="/auth" className="nf-btn nf-btn-red nf-nav-login" onClick={closeMenu}>
+      Đăng nhập
+    </Link>
+  );
+
   return (
-    <header
-      className={`nf-navbar ${isSolid ? "scrolled" : ""} ${menuOpen ? "menu-open" : ""}`}
-    >
+    <header className={`nf-navbar ${isSolid ? "scrolled" : ""}`}>
       <div className="nf-navbar-inner">
-        <Link to="/" className="nf-wordmark" aria-label="CineMatch Trang chủ">
+        <Link to="/" className="nf-wordmark" aria-label="CineMatch, về trang chủ" onClick={closeMenu}>
           CINEMATCH
         </Link>
 
-        <button
-          type="button"
-          className="nf-nav-toggle"
-          onClick={() => setMenuOpen((open) => !open)}
-          aria-expanded={menuOpen}
-          aria-controls="nf-nav-collapse"
-          aria-label={menuOpen ? "Thu gọn thanh điều hướng" : "Mở rộng thanh điều hướng"}
-          title={menuOpen ? "Thu gọn thanh điều hướng" : "Mở rộng thanh điều hướng"}
-        >
-          {menuOpen ? <X size={20} /> : <Menu size={20} />}
-        </button>
-
-        <div
-          id="nf-nav-collapse"
-          className={`nf-nav-collapse ${menuOpen ? "open" : ""}`}
-        >
-          <nav className="nf-nav-links" aria-label="Điều hướng người xem">
-            <NavLink
-              to="/"
-              end
-              onClick={closeMenu}
-              className={({ isActive }) => `nf-nav-link ${isActive ? "active" : ""}`}
-            >
-              Trang chủ
+        <nav className="nf-nav-links" aria-label="Điều hướng chính">
+          {NAV_ITEMS.map((item) => (
+            <NavLink key={item.to} to={item.to} end={item.end} className={linkClass("nf-nav-link")}>
+              {item.label}
             </NavLink>
-            <NavLink
-              to="/chat"
-              onClick={closeMenu}
-              className={({ isActive }) => `nf-nav-link ${isActive ? "active" : ""}`}
-            >
-              Chat AI
-            </NavLink>
-            <NavLink
-              to="/me/profile"
-              onClick={closeMenu}
-              className={({ isActive }) => `nf-nav-link ${isActive ? "active" : ""}`}
-            >
-              Hồ sơ sở thích
-            </NavLink>
-          </nav>
+          ))}
+        </nav>
 
-          <div className="nf-nav-right">
-            <form className="nf-search-form" onSubmit={handleSearch}>
-              <Search size={15} className="nf-search-icon" />
-              <input
-                type="search"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                placeholder="Tìm tên phim, thể loại..."
-                aria-label="Tìm kiếm phim"
-              />
-            </form>
-
-            <span
-              className="nf-status-pill"
-              title={
-                backendStatus.online
-                  ? `Kết nối FastAPI trực tuyến – Mô hình ${backendStatus.active_model_version}`
-                  : "Đang chạy chế độ dự phòng cục bộ"
-              }
-            >
-              <span className={`nf-status-dot ${backendStatus.online ? "live" : "demo"}`} />
-              {backendStatus.online ? `AI ${backendStatus.active_model_version || "v4"}` : "Offline"}
-            </span>
-
-            {user ? (
-              <Link
-                to="/onboarding"
-                className="nf-avatar-btn"
-                title="Cập nhật gu phim ban đầu"
-                onClick={closeMenu}
-              >
-                <span className="nf-avatar-square">
-                  {(user.name || "C").charAt(0).toUpperCase()}
-                </span>
-                <span>{user.name}</span>
-              </Link>
-            ) : (
-              <Link to="/auth" className="nf-btn nf-btn-red nf-btn-sm" onClick={closeMenu}>
-                Đăng nhập
-              </Link>
-            )}
-          </div>
+        <div className="nf-nav-right">
+          {searchForm("nav-search")}
+          {account}
         </div>
+
+        <button
+          ref={toggleRef}
+          type="button"
+          className="nf-menu-toggle"
+          aria-expanded={menuOpen}
+          aria-controls="nf-mobile-menu"
+          aria-label={menuOpen ? "Đóng menu" : "Mở menu"}
+          onClick={() => setMenuOpen((v) => !v)}
+        >
+          {menuOpen ? <X size={26} aria-hidden="true" /> : <Menu size={26} aria-hidden="true" />}
+        </button>
+      </div>
+
+      <div id="nf-mobile-menu" className="nf-mobile-menu" hidden={!menuOpen} data-lenis-prevent>
+        {searchForm("nav-search-mobile")}
+        <nav aria-label="Menu điện thoại">
+          {NAV_ITEMS.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              className={linkClass("nf-mobile-link")}
+              onClick={closeMenu}
+            >
+              {item.label}
+            </NavLink>
+          ))}
+        </nav>
+        {account}
       </div>
     </header>
   );

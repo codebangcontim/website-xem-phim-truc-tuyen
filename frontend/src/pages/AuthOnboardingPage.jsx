@@ -1,41 +1,305 @@
-import React, { useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
-import { Check, ShieldCheck, SkipForward } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Check, Eye, EyeOff } from "lucide-react";
 import { ALL_GENRES, FEATURED_MOVIES, GENRE_VI_MAP } from "../data/featuredCatalog";
 import { useUserSession } from "../context/UserSessionContext";
 import MovieThumb from "../components/MovieThumb";
+import "./AuthOnboardingPage.css";
 
-export default function AuthOnboardingPage() {
-  const location = useLocation();
+const MAX_PICKS = 5;
+const MIN_SUGGESTED = 3;
+const CATALOG_SIZE = "9.734";
+
+// Tường poster phía sau hộp đăng ký: lặp danh mục cho đủ 4 hàng × 10 cột.
+const WALL_POSTERS = [...FEATURED_MOVIES, ...FEATURED_MOVIES]
+  .filter((m) => m.posterUrl)
+  .slice(0, 40);
+
+const THIS_YEAR = new Date().getFullYear();
+
+/** Kiểm tra trước khi gửi; luật khớp với máy chủ (backend/auth/schemas.py). */
+function validate(mode, f) {
+  const errors = {};
+  if (mode === "login") {
+    if (!f.username.trim()) errors.username = "Nhập tên đăng nhập.";
+    if (!f.password) errors.password = "Nhập mật khẩu.";
+    return errors;
+  }
+  if (!/^\S{3,64}$/.test(f.username.trim()))
+    errors.username = "Tên đăng nhập cần ít nhất 3 ký tự, không có khoảng trắng.";
+  if (f.password.length < 6) errors.password = "Mật khẩu cần ít nhất 6 ký tự.";
+  if (!f.name.trim()) errors.name = "Nhập tên hiển thị, ví dụ Minh Anh.";
+  if (f.email.trim() && !/^\S+@\S+\.\S+$/.test(f.email.trim()))
+    errors.email = "Email cần có dạng ten@gmail.com, hoặc để trống.";
+  const y = Number(f.birthYear);
+  if (!Number.isInteger(y) || y < 1920 || y > THIS_YEAR) errors.birthYear = `Nhập năm sinh từ 1920 đến ${THIS_YEAR}.`;
+  return errors;
+}
+
+const FIELD_ORDER = ["username", "password", "name", "birthYear", "email"];
+
+function Steps({ step }) {
+  return (
+    <ol className="ob-steps" aria-label="Các bước đăng ký">
+      {["Tài khoản", "Chọn phim"].map((label, i) => (
+        <li
+          key={label}
+          className={`ob-step ${step > i + 1 ? "is-done" : ""}`}
+          aria-current={step === i + 1 ? "step" : undefined}
+        >
+          Bước {i + 1} · {label}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Field({ id, label, error, hint, children, ...input }) {
+  return (
+    <div className="ob-field">
+      <label htmlFor={id}>{label}</label>
+      <div className="ob-field__box">
+        <input
+          id={id}
+          aria-invalid={error ? "true" : undefined}
+          aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
+          {...input}
+        />
+        {children}
+      </div>
+      {error ? (
+        <p id={`${id}-error`} className="ob-error">
+          {error}
+        </p>
+      ) : (
+        hint && (
+          <p id={`${id}-hint`} className="ob-hint">
+            {hint}
+          </p>
+        )
+      )}
+    </div>
+  );
+}
+
+function AccountForm() {
+  const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const { user, preferredGenres, registerOrLogin, completeOnboarding, skipOnboarding } =
-    useUserSession();
+  const { signIn, signUp, skipOnboarding } = useUserSession();
+  const mode = params.get("mode") === "register" ? "register" : "login";
+  const isLogin = mode === "login";
 
-  const initialStep = location.pathname === "/onboarding" && user ? 2 : 1;
-  const [step, setStep] = useState(initialStep);
-
-  const [name, setName] = useState(user?.name || "");
-  const [email, setEmail] = useState(user?.email || "");
-  const [birthYear, setBirthYear] = useState(String(user?.birthYear || "2003"));
+  const [form, setForm] = useState({ username: "", password: "", name: "", birthYear: "", email: "" });
   const [consent, setConsent] = useState(true);
+  const [showPassword, setShowPassword] = useState(false);
+  const [errors, setErrors] = useState({});
+  const [failure, setFailure] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const bind = (key) => ({
+    id: `ob-${key}`,
+    value: form[key],
+    error: errors[key],
+    onChange: (e) => setForm((f) => ({ ...f, [key]: e.target.value })),
+  });
+
+  const switchMode = (next) => {
+    setErrors({});
+    setFailure("");
+    setParams(next === "register" ? { mode: "register" } : {}, { replace: true });
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    const found = validate(mode, form);
+    setErrors(found);
+    setFailure("");
+    const firstBad = FIELD_ORDER.find((k) => found[k]);
+    if (firstBad) {
+      document.getElementById(`ob-${firstBad}`)?.focus();
+      return;
+    }
+    setBusy(true);
+    try {
+      // Thành công thì AuthOnboardingPage tự chuyển trang theo trạng thái tài khoản
+      if (isLogin) await signIn({ username: form.username.trim(), password: form.password });
+      else
+        await signUp({
+          username: form.username.trim(),
+          password: form.password,
+          name: form.name.trim(),
+          email: form.email.trim(),
+          birthYear: form.birthYear,
+          historyConsent: consent,
+        });
+    } catch (err) {
+      setFailure(err.message);
+      setBusy(false);
+    }
+  };
+
+  const passwordField = (
+    <Field
+      {...bind("password")}
+      label="Mật khẩu"
+      type={showPassword ? "text" : "password"}
+      autoComplete={isLogin ? "current-password" : "new-password"}
+      maxLength={128}
+      hint={isLogin ? null : "Ít nhất 6 ký tự."}
+    >
+      <button
+        type="button"
+        className="ob-eye"
+        aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+        aria-pressed={showPassword}
+        onClick={() => setShowPassword((v) => !v)}
+      >
+        {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+      </button>
+    </Field>
+  );
+
+  const usernameField = (
+    <Field
+      {...bind("username")}
+      label="Tên đăng nhập"
+      autoComplete="username"
+      autoCapitalize="none"
+      spellCheck={false}
+      maxLength={64}
+    />
+  );
+
+  return (
+    <section className="ob ob-auth ob-enter" aria-labelledby="ob-auth-title">
+      <div className="ob-wall" aria-hidden="true">
+        {WALL_POSTERS.map((m, i) => (
+          <img key={`${m.movie_id}-${i}`} src={m.posterUrl} alt="" referrerPolicy="no-referrer" />
+        ))}
+      </div>
+
+      <div className={`ob-card ${isLogin ? "" : "ob-card--wide"}`}>
+        {!isLogin && <Steps step={1} />}
+        <h1 id="ob-auth-title" className="ob-title">
+          {isLogin ? "Đăng nhập CineMatch" : "Đăng ký xem phim trên CineMatch"}
+        </h1>
+        <p className="ob-lead ob-rise">
+          {isLogin
+            ? "Top 10, danh sách và phim bạn đã chấm vẫn ở đây."
+            : `Chọn vài phim bạn thích, CineMatch xếp ngay 10 phim hợp gu từ kho ${CATALOG_SIZE} phim.`}
+        </p>
+
+        <form key={mode} className="ob-form ob-rise" style={{ "--d": "60ms" }} onSubmit={handleSubmit} noValidate>
+          {isLogin ? (
+            <>
+              {usernameField}
+              {passwordField}
+            </>
+          ) : (
+            <>
+              <div className="ob-pair">
+                {usernameField}
+                {passwordField}
+              </div>
+              <div className="ob-pair">
+                <Field {...bind("name")} label="Tên hiển thị" autoComplete="name" maxLength={255} />
+                <Field
+                  {...bind("birthYear")}
+                  label="Năm sinh"
+                  inputMode="numeric"
+                  autoComplete="bday-year"
+                  maxLength={4}
+                  hint="Để ẩn phim người lớn nếu bạn dưới 18."
+                />
+              </div>
+              <Field
+                {...bind("email")}
+                label="Email (không bắt buộc)"
+                type="email"
+                autoComplete="email"
+                maxLength={255}
+              />
+              <label className="ob-consent">
+                <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+                <span>
+                  Cho phép lưu hoạt động xem phim và câu hỏi chat để đề xuất sát gu hơn. Bạn tắt hoặc xoá
+                  được bất cứ lúc nào trong Hồ sơ sở thích.
+                </span>
+              </label>
+            </>
+          )}
+
+          <p className="ob-status" role="alert">
+            {failure}
+          </p>
+
+          <div className="ob-actions">
+            <button type="submit" className="ob-btn ob-btn--primary" disabled={busy}>
+              {busy ? "Đang xử lý..." : isLogin ? "Đăng nhập" : "Tiếp tục chọn phim"}
+            </button>
+          </div>
+        </form>
+
+        <p className="ob-switch">
+          {isLogin ? "Chưa có tài khoản?" : "Đã có tài khoản?"}{" "}
+          <button type="button" onClick={() => switchMode(isLogin ? "register" : "login")}>
+            {isLogin ? "Đăng ký" : "Đăng nhập"}
+          </button>
+        </p>
+        <p className="ob-switch ob-switch--guest">
+          <button
+            type="button"
+            onClick={() => {
+              skipOnboarding();
+              navigate("/");
+            }}
+          >
+            Xem thử không cần tài khoản
+          </button>
+        </p>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * /auth        : đăng nhập hoặc đăng ký. Đã đăng nhập thì tự chuyển đi: tài khoản chưa chọn phim
+ *                lần nào -> /onboarding, còn lại -> trang chủ.
+ * /onboarding  : chọn phim khởi động nguội (hoặc chọn lại, mở từ Hồ sơ).
+ */
+export default function AuthOnboardingPage() {
+  const { pathname } = useLocation();
+  const { user, isAccount } = useUserSession();
+  if (pathname === "/onboarding") return <PickMovies />;
+  if (isAccount) return <Navigate to={user.onboardingCompleted ? "/" : "/onboarding"} replace />;
+  return <AccountForm />;
+}
+
+function PickMovies() {
+  const navigate = useNavigate();
+  const { user, isAccount, preferredGenres, completeOnboarding, skipOnboarding } = useUserSession();
+  const [isFirstTime] = useState(!user?.onboardingCompleted);
 
   const [selectedIds, setSelectedIds] = useState([]);
   const [selectedGenres, setSelectedGenres] = useState(preferredGenres || []);
+  const [limitHit, setLimitHit] = useState(false);
 
   const onboardingPool = FEATURED_MOVIES.slice(0, 16);
 
-  const handleAccountSubmit = (e) => {
-    e.preventDefault();
-    registerOrLogin({ name, email, birthYear, consentTelemetry: consent });
-    setStep(2);
-  };
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
 
   const toggleMovie = (mid) => {
-    setSelectedIds((prev) => {
-      if (prev.includes(mid)) return prev.filter((x) => x !== mid);
-      if (prev.length >= 5) return prev;
-      return [...prev, mid];
-    });
+    if (selectedIds.includes(mid)) {
+      setLimitHit(false);
+      setSelectedIds((prev) => prev.filter((x) => x !== mid));
+    } else if (selectedIds.length >= MAX_PICKS) {
+      setLimitHit(true);
+    } else {
+      setSelectedIds((prev) => [...prev, mid]);
+    }
   };
 
   const toggleGenre = (g) => {
@@ -51,276 +315,116 @@ export default function AuthOnboardingPage() {
   };
 
   const handleSkip = () => {
-    skipOnboarding();
-    navigate("/");
+    if (isFirstTime) skipOnboarding();
+    navigate(isFirstTime ? "/" : "/me/profile");
   };
 
+  const nothingPicked = selectedIds.length === 0 && selectedGenres.length === 0;
+  const countNote = limitHit
+    ? "Đã đủ 5 phim. Bỏ chọn một phim để đổi."
+    : selectedIds.length < MIN_SUGGESTED
+      ? `Chọn thêm ${MIN_SUGGESTED - selectedIds.length} phim để Top 10 sát gu hơn.`
+      : "Đủ để tạo Top 10 của bạn.";
+
   return (
-    <div className="nf-main-wrap nf-page-offset" style={{ maxWidth: step === 1 ? 560 : 1140 }}>
-      <div className="nf-panel" style={{ padding: 34, background: "rgba(0, 0, 0, 0.78)" }}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "flex-start",
-            flexWrap: "wrap",
-            gap: 14,
-            marginBottom: 24,
-          }}
-        >
-          <div>
-            <div className="nf-series-mark" style={{ marginBottom: 8 }}>
-              <span className="nf-n-badge">C</span>
-              <span>KHỞI ĐỘNG NGUỘI · TRỤ CỘT 1</span>
+    <section className="ob ob-pick ob-enter" aria-labelledby="ob-pick-title">
+      <div className="ob-pick__head">
+        {isFirstTime && isAccount && <Steps step={2} />}
+        <h1 id="ob-pick-title" className="ob-title">
+          Chọn 3 đến 5 phim bạn thích
+        </h1>
+        <p className="ob-lead ob-rise">
+          {isFirstTime
+            ? "CineMatch dùng các phim này để xếp Top 10 đầu tiên cho bạn. Thêm thể loại hay xem nếu muốn, hoặc bỏ qua để xem phim phổ biến."
+            : "Phim và thể loại bạn chọn được cộng thêm vào gu hiện tại, Top 10 đổi theo ngay."}
+        </p>
+      </div>
+
+      <div className="ob-section ob-rise" style={{ "--d": "60ms" }}>
+        <h2 className="ob-h2">
+          Thể loại hay xem. <span className="muted">Tuỳ chọn.</span>
+        </h2>
+        <div className="ob-chips">
+          {ALL_GENRES.map((g) => {
+            const active = selectedGenres.includes(g);
+            return (
+              <button
+                key={g}
+                type="button"
+                className="ob-chip"
+                aria-pressed={active}
+                onClick={() => toggleGenre(g)}
+              >
+                {active && <Check size={15} aria-hidden="true" />}
+                {GENRE_VI_MAP[g] || g}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="ob-section ob-rise" style={{ "--d": "120ms" }}>
+        <h2 className="ob-h2">Phim bạn đã xem và thích</h2>
+        <div className="ob-grid">
+          {onboardingPool.map((m) => {
+            const picked = selectedIds.includes(m.movie_id);
+            const shortTitle = m.title.replace(/\s*\(\d{4}\)\s*$/, "");
+            return (
+              <button
+                key={m.movie_id}
+                type="button"
+                className="ob-tile"
+                aria-pressed={picked}
+                aria-label={`${shortTitle}, ${m.year}`}
+                onClick={() => toggleMovie(m.movie_id)}
+              >
+                <span className="ob-tile__frame">
+                  <MovieThumb movie={m} className="" />
+                  <span className="ob-tile__ring" />
+                  <span className="ob-tile__check">
+                    <Check size={18} strokeWidth={3} aria-hidden="true" />
+                  </span>
+                </span>
+                <span className="ob-tile__name" aria-hidden="true">
+                  {shortTitle}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="ob-bar">
+        <div className="ob-bar__inner">
+          <div className="ob-count">
+            <div className="ob-dots" aria-hidden="true">
+              {Array.from({ length: MAX_PICKS }, (_, i) => (
+                <span key={i} className={i < selectedIds.length ? "is-on" : ""} />
+              ))}
             </div>
-            <h1 style={{ margin: 0, fontSize: "1.75rem", fontWeight: 800 }}>
-              {step === 1
-                ? "Đăng nhập CineMatch"
-                : "Chọn 3–5 bộ phim bạn yêu thích"}
-            </h1>
-            <p style={{ margin: "6px 0 0", color: "var(--nf-text-secondary)", fontSize: "0.9rem" }}>
-              {step === 1
-                ? "Nhập năm sinh để bật luật cứng lọc độ tuổi ≥ 18. Dữ liệu chỉ thu thập khi bạn đồng ý."
-                : "Hệ thống sẽ tạo ngay Top 10 riêng cho bạn. Bạn vẫn có thể bỏ qua bước này bất cứ lúc nào."}
-            </p>
+            <div role="status">
+              <strong>
+                Đã chọn {selectedIds.length} trên {MAX_PICKS} phim
+              </strong>
+              <span className="ob-count__note">{countNote}</span>
+            </div>
           </div>
 
-          <div style={{ display: "flex", gap: 8 }}>
-            <button
-              type="button"
-              className={`nf-btn nf-btn-sm ${step === 1 ? "nf-btn-red" : "nf-btn-outline"}`}
-              onClick={() => setStep(1)}
-            >
-              1. Tài khoản
+          <div className="ob-bar__actions">
+            <button type="button" className="ob-btn ob-btn--secondary" onClick={handleSkip}>
+              {isFirstTime ? "Bỏ qua bước này" : "Quay lại Hồ sơ"}
             </button>
             <button
               type="button"
-              className={`nf-btn nf-btn-sm ${step === 2 ? "nf-btn-red" : "nf-btn-outline"}`}
-              onClick={() => setStep(2)}
+              className="ob-btn ob-btn--primary"
+              disabled={nothingPicked}
+              onClick={handleFinishOnboarding}
             >
-              2. Chọn gu phim
+              Xem Top 10 của tôi
             </button>
           </div>
         </div>
-
-        {step === 1 ? (
-          <form onSubmit={handleAccountSubmit} style={{ display: "grid", gap: 16 }}>
-            <div>
-              <label
-                htmlFor="nf-name"
-                style={{ display: "block", marginBottom: 6, fontSize: "0.84rem", color: "#d4d4d4" }}
-              >
-                Tên hiển thị
-              </label>
-              <input
-                id="nf-name"
-                className="nf-input"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Ví dụ: Minh Anh"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="nf-email"
-                style={{ display: "block", marginBottom: 6, fontSize: "0.84rem", color: "#d4d4d4" }}
-              >
-                Email
-              </label>
-              <input
-                id="nf-email"
-                className="nf-input"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="ban@example.com"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="nf-birthyear"
-                style={{ display: "block", marginBottom: 6, fontSize: "0.84rem", color: "#d4d4d4" }}
-              >
-                Năm sinh (luật cứng lọc độ tuổi ≥ 18)
-              </label>
-              <input
-                id="nf-birthyear"
-                className="nf-input"
-                type="number"
-                min="1930"
-                max="2020"
-                required
-                value={birthYear}
-                onChange={(e) => setBirthYear(e.target.value)}
-              />
-            </div>
-
-            <label
-              style={{
-                display: "flex",
-                alignItems: "flex-start",
-                gap: 10,
-                padding: 12,
-                borderRadius: 4,
-                background: "rgba(70, 211, 105, 0.08)",
-                border: "1px solid rgba(70, 211, 105, 0.25)",
-                fontSize: "0.83rem",
-                lineHeight: 1.5,
-                cursor: "pointer",
-                color: "#d4d4d4",
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={consent}
-                onChange={(e) => setConsent(e.target.checked)}
-                style={{ marginTop: 3, accentColor: "#e50914" }}
-              />
-              <span>
-                <ShieldCheck
-                  size={14}
-                  style={{ verticalAlign: "middle", marginRight: 4, color: "#46d369" }}
-                />
-                Tôi đồng ý để CineMatch ghi nhận lịch sử xem, đánh giá và phản hồi Chat nhằm cải thiện đề xuất. Tôi có thể xem và <strong>xoá lịch sử</strong> bất cứ lúc nào tại Hồ sơ sở thích.
-              </span>
-            </label>
-
-            <div style={{ display: "flex", gap: 10, marginTop: 8, flexWrap: "wrap" }}>
-              <button type="submit" className="nf-btn nf-btn-red" style={{ flex: 1 }}>
-                Tiếp tục chọn gu phim
-              </button>
-              <button type="button" className="nf-btn nf-btn-outline" onClick={handleSkip}>
-                Bỏ qua
-              </button>
-            </div>
-          </form>
-        ) : (
-          <div>
-            <div style={{ marginBottom: 22 }}>
-              <h2 style={{ margin: "0 0 10px", fontSize: "1rem", color: "#e5e5e5" }}>
-                Thể loại bạn thường xem (tuỳ chọn):
-              </h2>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                {ALL_GENRES.map((g) => {
-                  const active = selectedGenres.includes(g);
-                  return (
-                    <button
-                      key={g}
-                      type="button"
-                      className={`nf-chip ${active ? "selected" : ""}`}
-                      onClick={() => toggleGenre(g)}
-                    >
-                      {active && <Check size={13} />}
-                      {GENRE_VI_MAP[g] || g}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div style={{ marginBottom: 26 }}>
-              <h2 style={{ margin: "0 0 12px", fontSize: "1rem", color: "#e5e5e5" }}>
-                Chọn 3–5 bộ phim bạn thích ({selectedIds.length}/5 đã chọn):
-              </h2>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
-                  gap: 14,
-                }}
-              >
-                {onboardingPool.map((m) => {
-                  const picked = selectedIds.includes(m.movie_id);
-                  return (
-                    <button
-                      key={m.movie_id}
-                      type="button"
-                      onClick={() => toggleMovie(m.movie_id)}
-                      style={{
-                        textAlign: "left",
-                        padding: 0,
-                        borderRadius: 6,
-                        overflow: "hidden",
-                        cursor: "pointer",
-                        background: "#181818",
-                        border: picked
-                          ? "2px solid var(--nf-red)"
-                          : "1px solid rgba(255,255,255,0.12)",
-                        color: "#ffffff",
-                        transition: "transform 0.16s ease, border-color 0.16s ease",
-                      }}
-                    >
-                      <div style={{ position: "relative", aspectRatio: "16 / 9", overflow: "hidden" }}>
-                        <MovieThumb movie={m} />
-                        <div className="nf-thumb-scrim" />
-                        {picked && (
-                          <span
-                            className="nf-badge nf-badge-red"
-                            style={{ position: "absolute", top: 8, right: 8, zIndex: 3 }}
-                          >
-                            <Check size={11} /> Đã chọn
-                          </span>
-                        )}
-                      </div>
-                      <div style={{ padding: "10px 12px" }}>
-                        <div
-                          style={{
-                            fontWeight: 700,
-                            fontSize: "0.86rem",
-                            whiteSpace: "nowrap",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                          }}
-                        >
-                          {m.title}
-                        </div>
-                        <div style={{ fontSize: "0.75rem", color: "#b3b3b3", marginTop: 3 }}>
-                          {m.genres
-                            .slice(0, 2)
-                            .map((g) => GENRE_VI_MAP[g] || g)
-                            .join(" • ")}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: 12,
-                paddingTop: 14,
-                borderTop: "1px solid var(--nf-border)",
-              }}
-            >
-              <button type="button" className="nf-btn nf-btn-outline" onClick={handleSkip}>
-                <SkipForward size={15} />
-                Bỏ qua bước này
-              </button>
-
-              <button
-                type="button"
-                className="nf-btn nf-btn-red"
-                disabled={selectedIds.length === 0 && selectedGenres.length === 0}
-                onClick={handleFinishOnboarding}
-                style={{
-                  opacity: selectedIds.length === 0 && selectedGenres.length === 0 ? 0.5 : 1,
-                }}
-              >
-                Tạo Top 10 dành riêng cho tôi
-              </button>
-            </div>
-          </div>
-        )}
       </div>
-    </div>
+    </section>
   );
 }

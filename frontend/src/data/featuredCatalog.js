@@ -723,29 +723,23 @@ export function enrichMovieRecord(raw) {
   ];
 
   const yearMatch = String(raw.title || "").match(/\((\d{4})\)/);
-  const trailerId = raw.trailer_id || raw.trailerId || local?.trailerId || null;
+  const trailerId = local?.trailerId || null;
   const thumbMax = trailerId ? `https://i.ytimg.com/vi/${trailerId}/maxresdefault.jpg` : null;
   const thumbHq = trailerId ? `https://i.ytimg.com/vi/${trailerId}/hqdefault.jpg` : null;
-  const rawCast =
-    typeof raw.cast === "string"
-      ? raw.cast.split(",").map((s) => s.trim()).filter(Boolean)
-      : raw.cast || null;
 
   return {
     movie_id: mid,
     tmdb_id: raw.tmdb_id ?? local?.tmdb_id ?? null,
     title: raw.title || local?.title || `Phim #${mid}`,
-    year: raw.year ?? local?.year ?? (yearMatch ? Number(yearMatch[1]) : null),
+    year: local?.year || raw.year || (yearMatch ? Number(yearMatch[1]) : null),
     genres: genres.length ? genres : local?.genres || [],
-    runtime: raw.runtime ?? local?.runtime ?? 105,
-    rating: raw.rating ?? local?.rating ?? raw.score ?? 4.0,
-    score: raw.score ?? raw.rating ?? local?.rating ?? 4.0,
-    director: raw.director || local?.director || "Đang cập nhật từ TMDB",
-    cast: rawCast || local?.cast || [],
-    overview:
-      raw.overview ||
-      local?.overview ||
-      `Bộ phim thuộc thể loại ${genres.map((g) => GENRE_VI_MAP[g] || g).join(", ") || "tổng hợp"} nằm trong kho dữ liệu CineMatch.`,
+    runtime: raw.runtime ?? local?.runtime ?? null,
+    rating: local?.rating ?? raw.rating ?? null,
+    score: raw.score ?? local?.rating ?? null,
+    director: raw.director || local?.director || null,
+    cast: raw.cast?.length ? raw.cast : local?.cast || [],
+    // Ưu tiên tóm tắt tiếng Việt của 40 phim nổi bật; kho chưa có bản đọc được thì để trống
+    overview: local?.overview || raw.overview || "",
     trailerId,
     posterUrl: raw.poster_url || raw.posterUrl || local?.posterUrl || POSTER_URL_MAP[String(mid)] || null,
     backdropUrl: raw.backdropUrl || thumbMax,

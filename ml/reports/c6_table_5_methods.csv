@@ -1,8 +1,8 @@
 ﻿Phương pháp,P@10,R@10,HR@10,NDCG@10,Coverage
 0. Phim phổ biến (không cá nhân hoá),0.0586,0.0485,0.3209,0.0738,0.0067
-1. Chỉ lọc theo nội dung (TF-IDF + Cosine),0.0076,0.0086,0.0709,0.0104,0.2084
-2. Hybrid trọng số cố định (alpha=0.1),0.0882,0.0867,0.4747,0.1133,0.0419
-3a. Hybrid + Cây quyết định (Chương 2),0.0875,0.0865,0.4713,0.1101,0.0442
-3b. Hybrid + SVM + StandardScaler (Chương 2),0.0922,0.09,0.4865,0.1183,0.0318
-4. Hybrid + LightGBM Ranker (thuần xếp hạng),0.0885,0.0907,0.478,0.1154,0.0472
-4+. Hybrid + LightGBM + Khám phá (8+2 trên Web),0.0828,0.0824,0.4527,0.1106,0.1019
+1. Chỉ lọc theo nội dung (TF-IDF + Cosine),0.0174,0.0171,0.147,0.0236,0.1351
+2. Hybrid trọng số cố định (alpha=0.3),0.0938,0.093,0.4882,0.1207,0.0484
+3a. Hybrid + Cây quyết định (Chương 2),0.0851,0.0804,0.4544,0.1033,0.0509
+3b. Hybrid + SVM + StandardScaler (Chương 2),0.0948,0.0936,0.5017,0.1218,0.0314
+4. Hybrid + LightGBM Ranker (thuần xếp hạng),0.0936,0.0934,0.4831,0.1211,0.0481
+4+. Hybrid + LightGBM + Khám phá (8+2 trên Web),0.0863,0.0862,0.4662,0.1156,0.1028

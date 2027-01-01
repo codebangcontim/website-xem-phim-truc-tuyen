@@ -19,6 +19,8 @@ Phụ trách: Trần Lê Quang Hữu - MSSV: N23DCCN024
 
 from __future__ import annotations
 
+import json
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -216,6 +218,60 @@ def run_experiment_3() -> dict[str, pd.DataFrame]:
         + "\n"
     )
     md_path.write_text(md_text, encoding="utf-8")
+
+    # Xuất JSON phân bố lỗi C8 phục vụ system_report.json & Trang Hệ thống (Task C9)
+    error_json = {
+        "head_rating_cutoff": int(head_cutoff),
+        "total_eval_users": int(len(user_err_df)),
+        "total_liked_t3": int(total_liked_t3),
+        "false_positive_count": int(low_rated_in_top10),
+        "false_positive_rate_pct": round(low_rated_in_top10 / max(1, total_top10_slots) * 100.0, 2),
+        "by_user_activity": [
+            {
+                "bucket": str(r["bucket"]),
+                "num_users": int(r["So_nguoi_dung"]),
+                "ndcg_at_10": float(r["NDCG_at_10"]),
+            }
+            for _, r in by_user_bucket.iterrows()
+        ],
+        "by_popularity": [
+            {
+                "group": str(r["Nhóm phim"]),
+                "short_label": "Phim phổ biến (Head)" if i == 0 else "Phim đuôi dài (Long-tail)",
+                "liked_count": int(r["Số lượt thích ở T3"]),
+                "hit_count": int(r["Số lượt bắt trúng Top 10"]),
+                "recall_at_10": float(r["Tỷ lệ bắt trúng (Recall)"]),
+            }
+            for i, (_, r) in enumerate(by_popularity.iterrows())
+        ],
+        "by_genre": [
+            {
+                "genre": str(r["Thể loại"]),
+                "liked_count": int(r["Số lượt thích ở T3"]),
+                "hit_count": int(r["Trúng trong Top 10"]),
+                "recall_at_10": float(r["Recall@10 theo thể loại"]),
+                "recall_pct": round(float(r["Recall@10 theo thể loại"]) * 100.0, 2),
+            }
+            for _, r in by_genre_df.iterrows()
+        ],
+        "error_types": [
+            {
+                "category": str(r["Loại kết quả / lỗi"]),
+                "count": int(r["Số lượng"]),
+                "rate_text": str(r["Tỷ lệ"]),
+            }
+            for _, r in error_types_df.iterrows()
+        ],
+        "feature_importance": [
+            {
+                "feature": str(r["Đặc trưng"]),
+                "gain_pct": float(r["Tỷ trọng Gain (%)"]),
+            }
+            for _, r in feat_imp_df.iterrows()
+        ],
+    }
+    with open(MODELS_DIR / "error_analysis_summary.json", "w", encoding="utf-8") as f:
+        json.dump(error_json, f, ensure_ascii=False, indent=2)
 
     # Vẽ hình 2 panel: Phân bố NDCG theo nhóm người dùng & Feature Importance
     fig, axes = plt.subplots(1, 2, figsize=(13, 5.0))

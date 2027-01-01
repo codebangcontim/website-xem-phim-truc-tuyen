@@ -3,64 +3,62 @@
  * Phụ trách phần tích hợp mô hình: Trần Lê Quang Hữu (N23DCCN024).
  */
 
+import { adminLoginUrl, authHeaders, notifyIfUnauthorized } from "./accountApi";
+
 const API_BASE_URL = import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000";
+
+/** API quản trị dùng cookie phiên của khu quản trị; hết phiên thì quay về trang đăng nhập. */
+async function adminFetch(url, options = {}) {
+  const res = await fetch(url, { ...options, credentials: "include" });
+  if (res.status === 401) window.location.replace(adminLoginUrl());
+  return res;
+}
 
 export async function fetchPersonalizedRecommendations(payload) {
   const res = await fetch(`${API_BASE_URL}/api/recommend`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
+    notifyIfUnauthorized(res);
     throw new Error(`Recommend API error: ${res.status}`);
   }
   return res.json();
 }
 
 export async function fetchSystemModelStatus() {
-  const res = await fetch(`${API_BASE_URL}/api/system/models`);
+  const res = await adminFetch(`${API_BASE_URL}/api/system/models`);
   if (!res.ok) {
     throw new Error(`System models API error: ${res.status}`);
   }
   return res.json();
 }
 
-/** Thống kê tương tác tổng hợp cho admin (không có định danh người dùng). */
-export async function fetchInteractionSummary() {
-  const res = await fetch(`${API_BASE_URL}/api/system/models/interactions/summary`);
+export async function fetchSystemReport() {
+  const res = await adminFetch(`${API_BASE_URL}/api/system/models/report`);
   if (!res.ok) {
-    throw new Error(`Interaction summary API error: ${res.status}`);
+    throw new Error(`System report API error: ${res.status}`);
   }
   return res.json();
 }
 
-/** Trạng thái tác vụ huấn luyện lại chạy nền. */
-export async function fetchRetrainStatus() {
-  const res = await fetch(`${API_BASE_URL}/api/system/models/retrain/status`);
+export async function verifyModelVersion(version) {
+  const res = await adminFetch(
+    `${API_BASE_URL}/api/system/models/verify/${encodeURIComponent(version)}`
+  );
   if (!res.ok) {
-    throw new Error(`Retrain status API error: ${res.status}`);
+    throw new Error(`Verify model error: ${res.status}`);
   }
   return res.json();
 }
 
-/** Bắt đầu huấn luyện lại ở chế độ nền. */
-export async function startModelRetrain() {
-  const res = await fetch(`${API_BASE_URL}/api/system/models/retrain`, {
+export async function reloadActiveModel() {
+  const res = await adminFetch(`${API_BASE_URL}/api/system/models/reload`, {
     method: "POST",
   });
   if (!res.ok) {
-    throw new Error(`Retrain API error: ${res.status}`);
-  }
-  return res.json();
-}
-
-/** Nạp lại kho phim cho bộ khuyến nghị sau khi admin sửa phim. */
-export async function reloadRecommendationCatalog() {
-  const res = await fetch(`${API_BASE_URL}/api/system/models/movies/reload`, {
-    method: "POST",
-  });
-  if (!res.ok) {
-    throw new Error(`Reload movies API error: ${res.status}`);
+    throw new Error(`Reload model error: ${res.status}`);
   }
   return res.json();
 }

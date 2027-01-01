@@ -2,26 +2,26 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { Check, Compass, Play, Plus, X } from "lucide-react";
 import { useUserSession } from "../context/UserSessionContext";
+import { displayTitle } from "../lib/movieText";
 import MovieThumb from "./MovieThumb";
 
-function computeMatchPercent(movie) {
-  const base = Number(movie.rating || 4.0);
-  if (movie.is_exploration) return Math.min(91, Math.max(82, Math.round(74 + base * 3.5)));
-  return Math.min(99, Math.max(86, Math.round(78 + base * 4.2)));
+function movieMeta(movie) {
+  const year = movie.year || (String(movie.title || "").match(/\((\d{4})\)/) || [])[1];
+  const runtime = Number(movie.runtime) > 0 ? `${Math.round(movie.runtime)} phút` : null;
+  return [year, runtime].filter(Boolean).join(" · ");
 }
 
 export default function MovieCard({
   movie,
   rank = null,
   isNew = false,
-  showReason = true,
   sourceContext = "home",
   inGrid = false,
 }) {
-  const { favorites, ratings, toggleFavorite, dismissMovie } = useUserSession();
+  const { favorites, starRatings, toggleFavorite, dismissMovie } = useUserSession();
   const isFav = favorites.includes(movie.movie_id);
-  const userRating = ratings[movie.movie_id];
-  const matchPct = computeMatchPercent(movie);
+  const userRating = starRatings[movie.movie_id];
+  const meta = movieMeta(movie);
 
   const cardElement = (
     <article className="nf-card">
@@ -30,9 +30,8 @@ export default function MovieCard({
           to={`/movie/${movie.movie_id}`}
           className="nf-poster-link"
           aria-label={movie.title}
-          title={movie.title}
         >
-          <MovieThumb movie={movie} variant="poster" />
+          <MovieThumb movie={movie} />
         </Link>
 
         {(isNew || movie.is_exploration) && (
@@ -46,24 +45,19 @@ export default function MovieCard({
           </div>
         )}
 
-        {/* Chỉ hiện thông tin & nút thao tác khi di chuột (hover) hoặc focus vào poster */}
+        {/* Hiện khi rê chuột hoặc focus. Lớp này không nhận chuột (trừ các nút) để bấm đâu trên
+            thẻ cũng mở được phim */}
         <div className="nf-poster-overlay">
-          <Link to={`/movie/${movie.movie_id}`} className="nf-overlay-title" title={movie.title}>
-            {movie.title}
-          </Link>
+          <span className="nf-overlay-title" aria-hidden="true">
+            {displayTitle(movie.title)}
+          </span>
 
           <div className="nf-overlay-meta">
-            <span className="nf-match-score">{matchPct}% Hợp gu</span>
+            {meta && <span>{meta}</span>}
             {userRating && (
               <span style={{ color: "#e5a00d", fontWeight: 700 }}>• {userRating}★</span>
             )}
           </div>
-
-          {showReason && movie.reason && (
-            <div className={`nf-reason ${movie.is_exploration ? "explore" : ""}`}>
-              {movie.reason}
-            </div>
-          )}
 
           <div className="nf-card-actions">
             <Link
@@ -80,7 +74,7 @@ export default function MovieCard({
               type="button"
               className={`nf-icon-circle ${isFav ? "active" : ""}`}
               onClick={() => toggleFavorite(movie, sourceContext)}
-              title={isFav ? "Đã trong danh sách Yêu thích" : "Thêm vào Yêu thích (+0.6)"}
+              title={isFav ? "Bỏ khỏi Danh sách của tôi" : "Thêm vào Danh sách của tôi"}
               aria-label={isFav ? `Bỏ yêu thích ${movie.title}` : `Thêm ${movie.title} vào Yêu thích`}
             >
               {isFav ? <Check size={13} /> : <Plus size={14} />}
@@ -90,7 +84,7 @@ export default function MovieCard({
               type="button"
               className="nf-icon-circle"
               onClick={() => dismissMovie(movie, sourceContext)}
-              title="Không quan tâm (−1.0 · Ẩn khỏi đề xuất)"
+              title="Không quan tâm, ẩn khỏi đề xuất"
               aria-label={`Không quan tâm ${movie.title}`}
             >
               <X size={13} />

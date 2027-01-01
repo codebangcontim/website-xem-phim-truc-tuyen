@@ -1,22 +1,23 @@
 {% extends "sqladmin/layout.html" %}
-{% from 'sqladmin/_macros.html' import render_form_fields, render_field %}
+{% from 'sqladmin/_form.html' import admin_form with context %}
 {% block content %}
 <div class="col-12">
   <div class="card">
     <div class="card-header">
-      <h3 class="card-title">{{ _("Edit %(name)s", name=model_view.name) }}</h3>
+      <a class="btn btn-sm" href="{{ url_for('admin:list', identity=model_view.identity) }}{% if request.url.query %}?{{ request.url.query }}{% endif %}"><i class="fa-solid fa-arrow-left me-2"></i>Quay lại danh sách</a>
+      {% if model_view.identity == 'movie' %}
+      <a class="btn btn-sm ms-2" href="{{ web_url }}/movie/{{ obj.movie_id }}" target="_blank" rel="noreferrer"><i class="fa-solid fa-arrow-up-right-from-square me-2"></i>Xem trên web</a>
+      {% endif %}
     </div>
     <div class="card-body border-bottom py-3">
       {% block edit_form %}
       <form action="{{ model_view._build_url_for('admin:edit', request, obj) }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" method="POST"
         enctype="multipart/form-data">
-        {% if model_view.identity == 'movie' %}
-        {# Trường ẩn cho chức năng Lưu nháp (chỉ dùng cho phim) #}
+        {# Trường ẩn cho chức năng Lưu nháp #}
         <input type="hidden" name="draft_id" value="{{ draft_id if draft_id is defined and draft_id else '' }}">
         <input type="hidden" name="draft_source" value="edit">
         <input type="hidden" name="draft_movie_id" value="{{ obj.movie_id if obj.movie_id is defined and obj.movie_id is not none else '' }}">
         <input type="hidden" name="draft_next" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
-        {% endif %}
         <div class="row">
           {% if error %}
           <div class="alert alert-danger alert-preline" role="alert">{{ error }}</div>
@@ -27,85 +28,18 @@
           <i class="fa-solid fa-file-pen me-1"></i>{{ draft_banner }}
         </div>
         {% endif %}
-        {% if model_view.identity == 'movie' %}
-        {% set basic_fields = ['movie_id', 'title', 'year', 'genres', 'runtime', 'vote_average', 'adult', 'overview', 'director', 'cast'] %}
-        {% set media_fields = ['poster_path', 'trailer_id'] %}
-        {% set extra_fields = ['keywords', 'popularity', 'vote_count', 'tmdb_id', 'imdb_id'] %}
-        {% if form.hidden_tag is defined %}
-        {{ form.hidden_tag() }}
-        {% else %}
-        {% for f in form if f.widget.input_type == 'hidden' %}{{ f }}{% endfor %}
-        {% endif %}
-        <fieldset class="form-fieldset" style="margin-bottom: 1.5rem;">
-          <h4 class="mb-2">Thông tin cơ bản</h4>
-          <p class="text-muted small mb-3">Các thông tin chính hiển thị cho người xem. Chỉ "Tiêu đề" là bắt buộc.</p>
-          {% for name in basic_fields %}
-          {% for f in form if f.widget.input_type != 'hidden' and f.name == name %}
-          {{ render_field(f) }}
-          {% if name == 'genres' %}
-          {% for nf in form if nf.name == 'new_genres' %}
-          {{ render_field(nf) }}
-          {% endfor %}
+        {{ admin_form(form, model_view.identity, genre_options, poster_base) }}
+        <div class="fm-acts">
+          {% block submit_buttons_bottom %}
+          <button type="submit" name="save" value="{{ _('Save') }}" class="btn btn-primary">Lưu {{ model_view.name | lower }}</button>
+          <button type="submit" name="save" value="{{ _('Save and continue editing') }}" class="btn">Lưu và sửa tiếp</button>
+          {% if model_view.identity == 'movie' %}
+          <button type="submit" name="save_draft" value="Lưu nháp" class="btn" formaction="{{ url_for('admin:view-draft-save') }}" formnovalidate
+            title="Lưu tạm, chưa đưa vào kho phim">Lưu nháp</button>
           {% endif %}
-          {% endfor %}
-          {% endfor %}
-        </fieldset>
-        <fieldset class="form-fieldset" style="margin-bottom: 1.5rem;">
-          <h4 class="mb-2">Ảnh poster &amp; trailer</h4>
-          <p class="text-muted small mb-3">Ảnh poster dùng ở trang chủ và trang chi tiết; trailer được nhúng từ YouTube.</p>
-          {% for name in media_fields %}
-          {% for f in form if f.widget.input_type != 'hidden' and f.name == name %}
-          {{ render_field(f) }}
-          {% endfor %}
-          {% endfor %}
-        </fieldset>
-        <fieldset class="form-fieldset" style="margin-bottom: 1.5rem;">
-          <h4 class="mb-2">Thông tin thêm (không bắt buộc)</h4>
-          <p class="text-muted small mb-3">Có thể để trống nếu không rõ. Từ khoá giúp gợi ý và tìm kiếm theo nội dung tốt hơn.</p>
-          {% for name in extra_fields %}
-          {% for f in form if f.widget.input_type != 'hidden' and f.name == name %}
-          {{ render_field(f) }}
-          {% endfor %}
-          {% endfor %}
-        </fieldset>
-        {% else %}
-        <fieldset class="form-fieldset">
-          {{ render_form_fields(form, form_opts=form_opts, ajax_lookup_url=url_for('admin:ajax_lookup',
-          identity=model_view.identity)) }}
-        </fieldset>
-        {% endif %}
-        <div class="row">
-          <div class="col-md-2">
-            <a href="{{ url_for('admin:list', identity=model_view.identity) }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" class="btn">
-              {{ _("Cancel") }}
-            </a>
-          </div>
-          <div class="col-md-6">
-            <div class="btn-group flex-wrap">
-              {% block submit_buttons_bottom %}
-              <button type="submit" name="save" value="Save" class="btn">{{ _('Save') }}</button>
-              <button type="submit" name="save" value="Save and continue editing" class="btn">{{ _('Save and continue editing') }}</button>
-              {% if model_view.can_create and model_view.check_can_create(request) %}
-              {% if model_view.save_as %}
-              <button type="submit" name="save" value="Save as new" class="btn">{{ _('Save as new') }}</button>
-              {% else %}
-              <button type="submit" name="save" value="Save and add another" class="btn">{{ _('Save and add another') }}</button>
-              {% endif %}
-              {% endif %}
-              {% if model_view.identity == 'movie' %}
-              <input type="submit" name="save_draft" value="Lưu nháp" class="btn"
-                formaction="{{ url_for('admin:view-draft-save') }}" formnovalidate
-                title="Lưu tạm bản nháp, chưa cập nhật kho phim">
-              {% endif %}
-              {% endblock %}
-            </div>
-          </div>
+          <a href="{{ url_for('admin:list', identity=model_view.identity) }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" class="btn btn-link ms-auto">{{ _("Cancel") }}</a>
+          {% endblock %}
         </div>
-        {% if model_view.identity != 'movie' %}
-        <div class="text-muted small mt-2">
-          <i class="fa-solid fa-circle-info me-1"></i>Thông tin chưa lưu sẽ không được giữ lại khi quay lại.
-        </div>
-        {% endif %}
       </form>
       {% endblock %}
     </div>

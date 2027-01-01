@@ -15,6 +15,7 @@ from ml.collab import train_and_save_svd_v1
 from ml.experiments.exp1_compare_5 import run_experiment_1
 from ml.experiments.exp2_time_replay import run_experiment_2
 from ml.experiments.exp3_error_analysis import run_experiment_3
+from ml.experiments.export_system_report import export_system_report
 from ml.prepare_dev_data import prepare_parquet_datasets
 from ml.ranker import train_and_save_all_rankers_v1
 from ml.registry import ModelRegistry
@@ -47,7 +48,10 @@ def main() -> None:
     # 7. C8: Phân bố lỗi & Mức đóng góp đặc trưng
     run_experiment_3()
 
-    # 8. Kiểm tra nạp mô hình active như khi FastAPI khởi động
+    # 8. C9: Xuất báo cáo hợp nhất `models/system_report.json` cho Trang Hệ thống (/admin/system)
+    export_system_report()
+
+    # 9. Kiểm tra nạp mô hình active như khi FastAPI khởi động
     registry = ModelRegistry()
     active_ver, svd_model, ranker_model = registry.load_active_models()
     # Kiểm thử chiếu tức thời (folding-in) cho người dùng mới trên Web

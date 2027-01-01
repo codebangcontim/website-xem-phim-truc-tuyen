@@ -22,6 +22,7 @@ from backend.auth.dependencies import get_current_user_optional, resolve_actor
 from backend.db.database import get_db
 from backend.db.events import record_impression, record_interaction
 from backend.db.models import Impression, User
+from backend.db.user_settings import history_allowed
 from backend.schemas.events import (
     FeedbackCreate,
     FeedbackCreatedResponse,
@@ -82,6 +83,15 @@ def _position_in_impression(impression: Impression, movie_id: int) -> int | None
     return None
 
 
+def _require_history_consent(db: Session, user_id: int | None) -> None:
+    """Chặn ở máy chủ khi tài khoản đã tắt lưu lịch sử (Kế hoạch mục 7.2)."""
+    if user_id is not None and not history_allowed(db, user_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Người dùng đã tắt lưu lịch sử nên hành vi không được ghi.",
+        )
+
+
 @router.post("/events", response_model=ImpressionCreatedResponse, status_code=status.HTTP_201_CREATED)
 def create_impression(
     payload: ImpressionCreate,
@@ -103,6 +113,7 @@ def create_impression(
             status_code=422,
             detail="Cần `user_id` hoặc `session_key` (hoặc gửi token đăng nhập).",
         )
+    _require_history_consent(db, eff_user_id)
     impression = record_impression(
         db,
         user_id=eff_user_id,
@@ -173,6 +184,7 @@ def create_feedback(
             detail="Cần `user_id` hoặc `session_key` (hoặc gửi `impression_id` đã có người dùng).",
         )
 
+    _require_history_consent(db, user_id)
     position = payload.position
     if position is None and impression is not None:
         position = _position_in_impression(impression, payload.movie_id)

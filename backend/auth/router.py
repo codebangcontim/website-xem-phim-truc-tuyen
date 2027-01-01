@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from backend.auth.dependencies import get_current_user
 from backend.auth.schemas import LoginRequest, RegisterRequest, TokenResponse, UserResponse
-from backend.auth.security import create_access_token, hash_password, verify_password
+from backend.auth.security import _jwt_secret, create_access_token, hash_password, verify_password
 from backend.db.database import get_db
 from backend.db.models import Impression, Interaction, User
 
@@ -32,6 +32,18 @@ def reset_login_rate_limit() -> None:
     """Xoá bộ đếm đăng nhập sai (dùng cho kiểm thử)."""
     with _LOGIN_FAILURES_LOCK:
         _LOGIN_FAILURES.clear()
+
+
+def ensure_jwt_configured() -> None:
+    """Thiếu `JWT_SECRET_KEY` trong `.env` thì trả 503 kèm hướng dẫn."""
+    try:
+        _jwt_secret()
+    except RuntimeError as exc:
+        logger.error("%s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Máy chủ chưa cấu hình đăng nhập (thiếu JWT_SECRET_KEY trong .env).",
+        ) from exc
 
 
 def _build_token_response(user: User) -> TokenResponse:
@@ -72,6 +84,8 @@ def _merge_session_data(db: Session, session_key: str, user_id: int) -> None:
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenResponse:
     """Đăng ký tài khoản mới (vai trò `user`), trả JWT và thông tin người dùng."""
+    # Kiểm tra cấu hình JWT trước khi lưu, tránh tạo tài khoản rồi mới báo lỗi 500
+    ensure_jwt_configured()
     existing = db.scalars(select(User).where(User.username == payload.username)).first()
     if existing is not None:
         raise HTTPException(
@@ -115,6 +129,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenRe
 @router.post("/login", response_model=TokenResponse)
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)) -> TokenResponse:
     """Xác thực username/password, trả JWT mới; khoá tạm 5 phút sau 5 lần sai liên tiếp."""
+    ensure_jwt_configured()
     client_ip = request.client.host if request.client else "unknown"
     rate_key = (client_ip, payload.username.strip().lower())
     now = time.monotonic()

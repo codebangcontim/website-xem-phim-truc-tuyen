@@ -44,12 +44,16 @@ SAMPLE_20_QUERIES: list[dict[str, str]] = [
 def run_chat_evaluation_b10(use_llm: bool = False) -> pd.DataFrame:
     movies_df = pd.read_parquet(DATA_DIR / "movies.parquet")
     valid_movie_ids = set(movies_df["movie_id"].astype(int).tolist())
-    catalog_records = movies_df.to_dict(orient="records")
 
+    # Dùng đúng đường xử lý của web (kho phim + LightGBM), để số liệu báo cáo khớp sản phẩm
+    from backend.api.chat import _personalized_catalog_search
+    from backend.services.inference_service import inference_service
     from ml.chat import ChatRateLimiter
 
+    inference_service.startup_load()
     engine = CineMatchChatEngine(
-        catalog_movies=catalog_records,
+        search_fn=_personalized_catalog_search,
+        catalog_movies=list(inference_service.movie_meta.values()),
         rate_limiter=ChatRateLimiter(max_per_minute=100),
     )
 

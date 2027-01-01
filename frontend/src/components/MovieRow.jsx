@@ -8,7 +8,6 @@ export default function MovieRow({
   movies,
   ranked = false,
   newlyEnteredIds = null,
-  showReason = true,
   sourceContext = "home",
   actionSlot = null,
 }) {
@@ -52,7 +51,6 @@ export default function MovieRow({
               movie={movie}
               rank={ranked ? index + 1 : null}
               isNew={Boolean(newlyEnteredIds && newlyEnteredIds.has(movie.movie_id))}
-              showReason={showReason}
               sourceContext={sourceContext}
             />
           ))}

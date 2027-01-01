@@ -12,28 +12,36 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 
-from backend.auth.dependencies import require_admin
 from backend.schemas.recommendation import ModelSmokeTestResponse
 from backend.services.inference_service import inference_service
 from backend.services.retrain_service import get_interaction_summary, retrain_service
 
-# Toàn bộ nhóm API vòng đời mô hình / huấn luyện lại là thao tác quản trị:
-# bắt buộc JWT của tài khoản role = 'admin' (thiếu -> 401, sai quyền -> 403).
-router = APIRouter(
-    prefix="/api/system/models",
-    tags=["Pillar 2 - Model Lifecycle"],
-    dependencies=[Depends(require_admin)],
-)
+router = APIRouter(prefix="/api/system/models", tags=["Pillar 2 - Model Lifecycle"])
 
 
 @router.get("")
 def get_model_lifecycle_status() -> dict[str, Any]:
-    """Lấy toàn bộ trạng thái phiên bản mô hình, biểu đồ v1->v4 và nhật ký Cổng đánh giá."""
+    """Lấy toàn bộ trạng thái phiên bản mô hình, biểu đồ v1->v4, phân bố lỗi và nhật ký Cổng đánh giá."""
     status = inference_service.registry.get_system_status()
     status["loaded_in_memory_version"] = inference_service.active_version
     return status
+
+
+@router.get("/report")
+def get_system_report() -> dict[str, Any]:
+    """Trả trực tiếp nội dung `models/system_report.json` (Task C9) cho Trang Hệ thống `/admin/system`."""
+    status = inference_service.registry.get_system_status()
+    report = status.get("system_report")
+    if report is None:
+        from ml.experiments.export_system_report import export_system_report
+
+        export_system_report(inference_service.registry.models_dir)
+        status = inference_service.registry.get_system_status()
+        report = status.get("system_report") or {}
+    report["loaded_in_memory_version"] = inference_service.active_version
+    return report
 
 
 @router.get("/verify/{version}", response_model=ModelSmokeTestResponse)

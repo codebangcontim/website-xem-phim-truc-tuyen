@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-18T02:23:56+00:00",
+  "generated_at": "2026-12-18T11:41:39+00:00",
   "note": "Chạy trên SQLite tạm; không ghi PostgreSQL thật, không sửa tfidf.pkl/ml/data.",
   "user": {
     "user_id": 611,
@@ -222,35 +222,35 @@
           "title": "Shawshank Redemption, The (1994)",
           "weight": -1.5,
           "direction": "negative",
-          "last_interaction_at": "2026-12-18T02:23:55Z"
+          "last_interaction_at": "2026-12-18T11:41:39Z"
         },
         {
           "movie_id": 2571,
           "title": "Matrix, The (1999)",
           "weight": 1.0,
           "direction": "positive",
-          "last_interaction_at": "2026-12-18T02:23:55Z"
+          "last_interaction_at": "2026-12-18T11:41:39Z"
         },
         {
           "movie_id": 1196,
           "title": "Star Wars: Episode V - The Empire Strikes Back (1980)",
           "weight": 1.0,
           "direction": "positive",
-          "last_interaction_at": "2026-12-18T02:23:55Z"
+          "last_interaction_at": "2026-12-18T11:41:39Z"
         },
         {
           "movie_id": 260,
           "title": "Star Wars: Episode IV - A New Hope (1977)",
           "weight": 1.0,
           "direction": "positive",
-          "last_interaction_at": "2026-12-18T02:23:55Z"
+          "last_interaction_at": "2026-12-18T11:41:39Z"
         },
         {
           "movie_id": 2959,
           "title": "Fight Club (1999)",
           "weight": 1.0,
           "direction": "positive",
-          "last_interaction_at": "2026-12-18T02:23:55Z"
+          "last_interaction_at": "2026-12-18T11:41:39Z"
         }
       ]
     },
@@ -266,20 +266,9 @@
             "Adventure",
             "Sci-Fi"
           ],
-          "score": 1.0348,
+          "score": 1.2763,
           "is_exploration": false,
           "reason": "Người thích «Star Wars: Episode V - The Empire Strikes Back (1980)» cũng chấm cao phim này"
-        },
-        {
-          "movie_id": 589,
-          "title": "Terminator 2: Judgment Day (1991)",
-          "genres": [
-            "Action",
-            "Sci-Fi"
-          ],
-          "score": 0.9905,
-          "is_exploration": false,
-          "reason": "Phim nổi bật được nhiều khán giả quan tâm"
         },
         {
           "movie_id": 2628,
@@ -289,7 +278,68 @@
             "Adventure",
             "Sci-Fi"
           ],
-          "score": 0.9249,
+          "score": 0.9597,
+          "is_exploration": false,
+          "reason": "Người thích «Star Wars: Episode IV - A New Hope (1977)» cũng chấm cao phim này"
+        },
+        {
+          "movie_id": 589,
+          "title": "Terminator 2: Judgment Day (1991)",
+          "genres": [
+            "Action",
+            "Sci-Fi"
+          ],
+          "score": 0.7513,
+          "is_exploration": false,
+          "reason": "Phim nổi bật được nhiều khán giả quan tâm"
+        },
+        {
+          "movie_id": 541,
+          "title": "Blade Runner (1982)",
+          "genres": [
+            "Action",
+            "Sci-Fi",
+            "Thriller"
+          ],
+          "score": 0.4684,
+          "is_exploration": false,
+          "reason": "Người thích «Matrix, The (1999)» cũng chấm cao phim này"
+        },
+        {
+          "movie_id": 7153,
+          "title": "Lord of the Rings: The Return of the King, The (2003)",
+          "genres": [
+            "Action",
+            "Adventure",
+            "Drama",
+            "Fantasy"
+          ],
+          "score": 0.4383,
+          "is_exploration": false,
+          "reason": "Phim nổi bật được nhiều khán giả quan tâm"
+        },
+        {
+          "movie_id": 4993,
+          "title": "Lord of the Rings: The Fellowship of the Ring, The (2001)",
+          "genres": [
+            "Adventure",
+            "Fantasy"
+          ],
+          "score": 0.4196,
+          "is_exploration": false,
+          "reason": "Phim nổi bật được nhiều khán giả quan tâm"
+        },
+        {
+          "movie_id": 60069,
+          "title": "WALL·E (2008)",
+          "genres": [
+            "Adventure",
+            "Animation",
+            "Children",
+            "Romance",
+            "Sci-Fi"
+          ],
+          "score": 0.3328,
           "is_exploration": false,
           "reason": "Người thích «Star Wars: Episode IV - A New Hope (1977)» cũng chấm cao phim này"
         },
@@ -302,83 +352,32 @@
             "Drama",
             "Thriller"
           ],
-          "score": 0.7963,
+          "score": 0.3157,
           "is_exploration": false,
           "reason": "Phim nổi bật được nhiều khán giả quan tâm"
         },
         {
-          "movie_id": 1197,
-          "title": "Princess Bride, The (1987)",
+          "movie_id": 58559,
+          "title": "Dark Knight, The (2008)",
           "genres": [
             "Action",
-            "Adventure",
-            "Comedy",
-            "Fantasy",
-            "Romance"
-          ],
-          "score": 0.675,
-          "is_exploration": false,
-          "reason": "Người thích «Star Wars: Episode IV - A New Hope (1977)» cũng chấm cao phim này"
-        },
-        {
-          "movie_id": 733,
-          "title": "Rock, The (1996)",
-          "genres": [
-            "Action",
-            "Adventure",
-            "Thriller"
-          ],
-          "score": 0.6552,
-          "is_exploration": false,
-          "reason": "Người thích «Star Wars: Episode IV - A New Hope (1977)» cũng chấm cao phim này"
-        },
-        {
-          "movie_id": 2028,
-          "title": "Saving Private Ryan (1998)",
-          "genres": [
-            "Action",
+            "Crime",
             "Drama",
-            "War"
+            "IMAX"
           ],
-          "score": 0.6413,
-          "is_exploration": false,
-          "reason": "Người thích «Fight Club (1999)» cũng chấm cao phim này"
-        },
-        {
-          "movie_id": 1198,
-          "title": "Raiders of the Lost Ark (Indiana Jones and the Raiders of the Lost Ark) (1981)",
-          "genres": [
-            "Action",
-            "Adventure"
-          ],
-          "score": 0.6202,
-          "is_exploration": false,
-          "reason": "Phim nổi bật được nhiều khán giả quan tâm"
-        },
-        {
-          "movie_id": 7153,
-          "title": "Lord of the Rings: The Return of the King, The (2003)",
-          "genres": [
-            "Action",
-            "Adventure",
-            "Drama",
-            "Fantasy"
-          ],
-          "score": 0.542,
+          "score": 0.2292,
           "is_exploration": true,
-          "reason": "Khám phá: mở rộng sang thể loại Giả tưởng hợp gu mới"
+          "reason": "Khám phá: mở rộng sang thể loại IMAX hợp gu mới"
         },
         {
-          "movie_id": 100302,
-          "title": "Upside Down (2012)",
+          "movie_id": 142488,
+          "title": "Spotlight (2015)",
           "genres": [
-            "Drama",
-            "Romance",
-            "Sci-Fi"
+            "Thriller"
           ],
           "score": 0.0,
           "is_exploration": true,
-          "reason": "Khám phá: phim hay thuộc thể loại Lãng mạn ít người biết"
+          "reason": "Khám phá: phim được đánh giá cao nhưng ít xuất hiện trên trang chủ"
         }
       ]
     }
@@ -392,32 +391,36 @@
         "title": "Star Wars: Episode VI - Return of the Jedi (1983)"
       },
       {
-        "movie_id": 589,
-        "title": "Terminator 2: Judgment Day (1991)"
-      },
-      {
         "movie_id": 2628,
         "title": "Star Wars: Episode I - The Phantom Menace (1999)"
       },
       {
-        "movie_id": 733,
-        "title": "Rock, The (1996)"
+        "movie_id": 589,
+        "title": "Terminator 2: Judgment Day (1991)"
       },
       {
-        "movie_id": 2028,
-        "title": "Saving Private Ryan (1998)"
-      },
-      {
-        "movie_id": 1198,
-        "title": "Raiders of the Lost Ark (Indiana Jones and the Raiders of the Lost Ark) (1981)"
+        "movie_id": 541,
+        "title": "Blade Runner (1982)"
       },
       {
         "movie_id": 7153,
         "title": "Lord of the Rings: The Return of the King, The (2003)"
       },
       {
-        "movie_id": 100302,
-        "title": "Upside Down (2012)"
+        "movie_id": 4993,
+        "title": "Lord of the Rings: The Fellowship of the Ring, The (2001)"
+      },
+      {
+        "movie_id": 60069,
+        "title": "WALL·E (2008)"
+      },
+      {
+        "movie_id": 58559,
+        "title": "Dark Knight, The (2008)"
+      },
+      {
+        "movie_id": 142488,
+        "title": "Spotlight (2015)"
       }
     ],
     "dropped_out": [
@@ -452,6 +455,10 @@
       {
         "movie_id": 356,
         "title": "Forrest Gump (1994)"
+      },
+      {
+        "movie_id": 1197,
+        "title": "Princess Bride, The (1987)"
       }
     ],
     "genre_affinity_changes": [

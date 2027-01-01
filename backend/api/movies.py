@@ -1,107 +1,61 @@
-"""API công khai danh sách phim mới thêm từ trang quản trị.
-
-`GET /api/movies/new` trả về các phim có `is_custom = True` (do quản trị viên
-thêm ở `/admin/movie/create`), mới thêm trước, kèm ảnh poster và mã trailer
-YouTube để trang chủ hiển thị hàng "Phim mới thêm gần đây".
-"""
+"""API kho phim cho giao diện: tìm kiếm toàn kho, chi tiết, phim tương tự (TF-IDF)."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Query
-from sqlalchemy import func, select
+from typing import Any, Literal
 
-from backend.db.database import get_session_factory
-from backend.db.models import Movie
-from backend.services.poster_service import resolve_posters_batch
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
 
-router = APIRouter(prefix="/api/movies", tags=["Movies"])
+from backend.auth.dependencies import get_current_user_optional
+from backend.db.database import get_db
+from backend.db.models import User
+from backend.db.user_settings import adult_allowed
+from backend.services.catalog_service import find_movies, get_movies, similar_movies
 
-TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
-
-
-def _poster_url_from_path(raw: object) -> str | None:
-    """Đổi `poster_path` thành URL ảnh: link đầy đủ giữ nguyên, đường dẫn TMDB thêm tiền tố."""
-    value = str(raw or "").strip()
-    if not value:
-        return None
-    if value.startswith(("http://", "https://")):
-        return value
-    if value.startswith("//"):
-        return f"https:{value}"
-    if value.startswith("/"):
-        return f"{TMDB_IMAGE_BASE}{value}"
-    return None
+router = APIRouter(prefix="/api/movies", tags=["Kho phim"])
 
 
-def _split_list(raw: object, separator: str) -> list[str]:
-    text = str(raw or "").strip()
-    if not text:
-        return []
-    return [
-        part.strip()
-        for part in text.split(separator)
-        if part.strip() and part.strip() != "(no genres listed)"
-    ]
+def allow_adult(
+    user: User | None = Depends(get_current_user_optional), db: Session = Depends(get_db)
+) -> bool:
+    return user is not None and adult_allowed(db, int(user.user_id))
 
 
-def _movie_item(movie: Movie, poster_url: str | None) -> dict[str, object]:
-    genres = _split_list(movie.genres or movie.genres_all, "|")
-    cast = _split_list(movie.cast, ",")
-    return {
-        "movie_id": int(movie.movie_id),
-        "title": (movie.title or f"Phim #{movie.movie_id}").strip(),
-        "year": int(movie.year) if movie.year is not None else None,
-        "genres": genres,
-        "runtime": float(movie.runtime) if movie.runtime is not None else None,
-        "rating": float(movie.vote_average) if movie.vote_average is not None else 4.0,
-        "director": (movie.director or "Đang cập nhật").strip(),
-        "cast": cast,
-        "overview": (movie.overview or "").strip(),
-        "poster_url": poster_url,
-        "trailer_id": (movie.trailer_id or "").strip() or None,
-        "adult": bool(movie.adult),
-        "created_at": movie.created_at.isoformat() if movie.created_at else None,
-    }
+@router.get("")
+def list_movies(
+    q: str = Query(default="", max_length=100, description="Tên phim, đạo diễn hoặc thể loại."),
+    ids: str = Query(default="", max_length=4000, description="Các movie_id cách nhau bằng dấu phẩy."),
+    genre: list[str] = Query(default=[], max_length=10, description="Lặp lại để chọn nhiều thể loại."),
+    from_year: int | None = Query(default=None, ge=1800),
+    to_year: int | None = Query(default=None, ge=1800),
+    min_runtime: int | None = Query(default=None, ge=1),
+    max_runtime: int | None = Query(default=None, ge=1),
+    sort: Literal["rating", "popular", "newest", "title"] | None = None,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=40, ge=1, le=100),
+    adult: bool = Depends(allow_adult),
+) -> dict[str, Any]:
+    if ids.strip():
+        wanted = [int(x) for x in ids.split(",") if x.strip().isdigit()]
+        items = [m for m in get_movies(wanted) if adult or not m["adult"]]
+        return {"total": len(items), "items": items}
+    total, items = find_movies(
+        q, genre, from_year, to_year, min_runtime, max_runtime, sort, offset, limit, adult
+    )
+    return {"total": total, "items": items}
 
 
-@router.get("/new")
-def list_new_movies(
-    limit: int = Query(default=12, ge=1, le=30),
-    allow_adult: bool = Query(default=False),
-) -> dict[str, object]:
-    """Danh sách phim mới thêm từ quản trị, mới nhất trước."""
-    session = get_session_factory()()
-    try:
-        query = select(Movie).where(Movie.is_custom.is_(True))
-        if not allow_adult:
-            query = query.where(Movie.adult.is_(False))
-        rows = session.scalars(
-            query.order_by(Movie.created_at.desc(), Movie.movie_id.desc()).limit(limit)
-        ).all()
+@router.get("/{movie_id}")
+def movie_detail(movie_id: int, adult: bool = Depends(allow_adult)) -> dict[str, Any]:
+    found = get_movies([movie_id])
+    if not found or (found[0]["adult"] and not adult):
+        raise HTTPException(status_code=404, detail="Không tìm thấy phim.")
+    return found[0]
 
-        total = session.scalar(
-            select(func.count()).select_from(Movie).where(Movie.is_custom.is_(True))
-        )
 
-        manual_posters: dict[int, str | None] = {}
-        missing: list[tuple[int, str]] = []
-        for movie in rows:
-            poster = _poster_url_from_path(movie.poster_path)
-            manual_posters[int(movie.movie_id)] = poster
-            if not poster:
-                missing.append((int(movie.movie_id), movie.title or ""))
-
-        # Chưa nhập ảnh -> tự tra poster theo tên phim (lưu đệm như các API khác)
-        auto_posters = resolve_posters_batch(missing) if missing else {}
-
-        items = [
-            _movie_item(
-                movie,
-                manual_posters.get(int(movie.movie_id))
-                or auto_posters.get(str(movie.movie_id)),
-            )
-            for movie in rows
-        ]
-        return {"items": items, "total": int(total or 0)}
-    finally:
-        session.close()
+@router.get("/{movie_id}/similar")
+def movie_similar(
+    movie_id: int, k: int = Query(default=10, ge=1, le=30), adult: bool = Depends(allow_adult)
+) -> dict[str, Any]:
+    return {"items": similar_movies(movie_id, k, adult)}
