@@ -155,7 +155,7 @@ document.addEventListener("DOMContentLoaded", function () {
   if (!input) return;
   // Mã phim tự điền và khoá lại để không sửa được (tránh trùng mã đã có)
   input.readOnly = true;
-  input.style.backgroundColor = "#222222";
+  input.style.backgroundColor = "#f1f4f8";
   input.title = "Mã phim được tự động điền theo mã lớn nhất + 1, không sửa được";
   if (!input.value) {
     input.value = "{{ next_movie_id }}";
