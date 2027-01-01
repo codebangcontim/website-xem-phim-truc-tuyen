@@ -1,28 +1,28 @@
 {% extends "sqladmin/layout.html" %}
 {% block content %}
 <style>
-  .acc-panel { border: 1px solid #e6e9ef; box-shadow: none; }
-  .acc-title-icon { color: #6c7a91; font-size: .9rem; margin-right: .45rem; }
+  .acc-panel { border: 1px solid rgba(255,255,255,.14); box-shadow: none; }
+  .acc-title-icon { color: #b3b3b3; font-size: .9rem; margin-right: .45rem; }
   .acc-avatar {
     width: 52px; height: 52px; flex: 0 0 52px;
     display: flex; align-items: center; justify-content: center;
     border-radius: 50%;
-    background: #e8f1fb; color: #2f6fc4;
+    background: rgba(229,9,20,.18); color: #ff8a8a;
     font-size: 1.3rem; font-weight: 700;
   }
-  .acc-name { font-size: 1.05rem; font-weight: 600; color: #1f2a3d; line-height: 1.3; }
-  .acc-sub { color: #6c7a91; font-size: .84rem; }
+  .acc-name { font-size: 1.05rem; font-weight: 600; color: #e5e5e5; line-height: 1.3; }
+  .acc-sub { color: #b3b3b3; font-size: .84rem; }
   .acc-list { margin: 0; }
   .acc-row { display: flex; align-items: baseline; gap: 1rem; padding: .55rem 0; border-top: 1px solid #f0f2f6; }
   .acc-row:first-child { border-top: 0; padding-top: 0; }
-  .acc-row dt { width: 10.5rem; flex: 0 0 10.5rem; color: #6c7a91; font-weight: 500; font-size: .84rem; }
-  .acc-row dd { margin: 0; color: #1f2a3d; font-size: .9rem; overflow-wrap: anywhere; }
+  .acc-row dt { width: 10.5rem; flex: 0 0 10.5rem; color: #b3b3b3; font-weight: 500; font-size: .84rem; }
+  .acc-row dd { margin: 0; color: #e5e5e5; font-size: .9rem; overflow-wrap: anywhere; }
   .acc-badge { display: inline-flex; align-items: center; padding: .1rem .55rem; border-radius: 999px; font-size: .78rem; font-weight: 600; }
-  .acc-badge.role { background: #eef3fb; color: #2f6fc4; }
-  .acc-badge.ok { background: #e7f6ec; color: #1a7f37; }
-  .acc-badge.err { background: #fdecea; color: #b42318; }
-  .acc-note { color: #6c7a91; font-size: .84rem; line-height: 1.5; }
-  .acc-form .form-label { font-weight: 600; color: #3d4e66; font-size: .86rem; }
+  .acc-badge.role { background: rgba(255,255,255,.1); color: #ff8a8a; }
+  .acc-badge.ok { background: rgba(74,222,128,.18); color: #4ade80; }
+  .acc-badge.err { background: rgba(248,113,113,.18); color: #f87171; }
+  .acc-note { color: #b3b3b3; font-size: .84rem; line-height: 1.5; }
+  .acc-form .form-label { font-weight: 600; color: #d4d4d4; font-size: .86rem; }
   @media (max-width: 575.98px) {
     .acc-row { flex-direction: column; gap: .15rem; }
     .acc-row dt { width: auto; flex: none; }

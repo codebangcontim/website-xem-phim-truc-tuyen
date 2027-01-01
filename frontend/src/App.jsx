@@ -2,6 +2,7 @@ import React, { useEffect } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import Lenis from "lenis";
 import { UserSessionProvider } from "./context/UserSessionContext";
+import { API_BASE_URL } from "./api/accountApi";
 import UserLayout from "./layouts/UserLayout";
 import ToastContainer from "./components/Toast";
 import HomePage from "./pages/HomePage";
@@ -10,6 +11,14 @@ import BrowsePage from "./pages/BrowsePage";
 import MovieDetailPage from "./pages/MovieDetailPage";
 import ChatAIPage from "./pages/ChatAIPage";
 import ProfilePage from "./pages/ProfilePage";
+
+/** /admin của web người xem -> chuyển sang khu quản trị SQLAdmin của backend. */
+function AdminRedirect() {
+  useEffect(() => {
+    window.location.replace(`${API_BASE_URL}/admin`);
+  }, []);
+  return null;
+}
 
 export default function App() {
   // Smooth scroll bằng Lenis (tôn trọng prefers-reduced-motion và dọn sạch khi unmount)
@@ -54,6 +63,8 @@ export default function App() {
             <Route path="/profile" element={<ProfilePage />} />
           </Route>
 
+          {/* Vào /admin ở web người xem -> chuyển thẳng sang khu quản trị backend */}
+          <Route path="/admin/*" element={<AdminRedirect />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         <ToastContainer />

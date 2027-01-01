@@ -1,4 +1,5 @@
 {% extends "sqladmin/base.html" %}
+{% block head %}{% include "sqladmin/_theme.html" %}{% endblock %}
 {% from 'sqladmin/_macros.html' import display_menu %}
 {% block body %}
 <style>
@@ -140,7 +141,7 @@
     font-size: 0.85rem;
     font-weight: 400;
     line-height: 1.4;
-    color: #6c7a91;
+    color: #b3b3b3;
   }
   /* Nút hiện/ẩn mật khẩu trong ô nhập mật khẩu */
   .pwd-wrap { position: relative; }
@@ -150,10 +151,10 @@
     width: 2rem; height: 2rem; padding: 0;
     display: inline-flex; align-items: center; justify-content: center;
     border: 0; border-radius: 6px; background: transparent;
-    color: #6c7a91; cursor: pointer;
+    color: #b3b3b3; cursor: pointer;
   }
   .pwd-wrap .pwd-toggle:hover,
-  .pwd-wrap .pwd-toggle:focus-visible { color: #2f6fc4; background: #eef3fb; outline: none; }
+  .pwd-wrap .pwd-toggle:focus-visible { color: #ffffff; background: rgba(255,255,255,.1); outline: none; }
 </style>
 <div class="wrapper" id="adminWrapper">
   <aside class="navbar navbar-expand-lg navbar-vertical navbar-expand-md navbar-dark" data-bs-theme="dark">
