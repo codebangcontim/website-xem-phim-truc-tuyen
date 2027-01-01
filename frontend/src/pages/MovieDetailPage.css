@@ -157,23 +157,6 @@
   gap: 10px;
 }
 
-.md-tech {
-  margin-top: -8px;
-  font-size: 14px;
-  line-height: 1.55;
-  color: var(--md-muted);
-}
-
-.md-tech summary {
-  width: fit-content;
-  padding: 10px 0;
-  cursor: pointer;
-}
-
-.md-tech p {
-  margin: 0;
-}
-
 @media (max-width: 900px) {
   .md-grid {
     grid-template-columns: minmax(0, 1fr);

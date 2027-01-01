@@ -16,7 +16,7 @@ const DEFAULT_STATE = {
   favorites: [], // movie_id[]
   dislikedIds: [], // movie_id[] ("Không quan tâm")
   interactions: [], // [{ id, timestamp, context, action, movieId, movieTitle, genres, signalWeight, outcome }]
-  chatHistory: [], // [{ id, timestamp, query, reply, intent, movies, feedback: 'helpful'|'not_helpful'|null, fallbackUsed, latencyMs }]
+  chatHistory: [], // [{ id, timestamp, query, reply, intent, movies, feedback: 'helpful'|'not_helpful'|null }]
   previousTop10Ids: [],
   knownMoviesMap: {}, // Cache metadata cho mọi phim trả về từ FastAPI (9734 phim) để hiển thị ở trang Chi tiết / Hồ sơ
 };

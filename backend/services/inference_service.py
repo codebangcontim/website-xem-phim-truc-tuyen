@@ -128,6 +128,9 @@ class RecommendationInferenceService:
                 "poster_url": poster_url(getattr(row, "poster_path", None)),
                 # Bản đã chuẩn hoá cho TF-IDF: chỉ đưa vào yêu cầu gửi LLM, không hiện cho người xem
                 "overview_index": str(getattr(row, "overview", "") or ""),
+                "year": int(row.year) if pd.notna(getattr(row, "year", None)) else None,
+                "director": str(getattr(row, "director", "") or ""),
+                "cast": str(getattr(row, "cast", "") or ""),
             }
 
         assert self.ctx is not None

@@ -77,7 +77,7 @@ Copy-Item .env.example .env
 .\.venv\Scripts\python -c "import secrets; print(secrets.token_hex(32))"
 ```
 Dán chuỗi vừa in ra vào `JWT_SECRET_KEY`. Đặt thêm `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_SECRET_KEY` để mở khu quản trị.
-`GEMINI_API_KEY` để trống thì Chat AI vẫn chạy, chỉ dùng câu dẫn có sẵn.
+`GEMINI_API_KEY` để trống thì Chat AI vẫn chạy, chỉ dùng câu dẫn có sẵn. Mô hình mặc định là `gemini-3.1-flash-lite`, đổi bằng `GEMINI_MODEL`.
 
 ### Bước 3: Chạy (mở hai cửa sổ PowerShell)
 ```powershell
