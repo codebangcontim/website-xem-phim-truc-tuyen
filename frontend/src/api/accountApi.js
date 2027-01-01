@@ -92,19 +92,3 @@ export const fetchMovies = async (ids) =>
 export const fetchSimilar = async (id, k = 10) => (await request(`/api/movies/${id}/similar?k=${k}`)).items;
 /** Tìm và lọc toàn kho: { total, items }. `params` là đối tượng hoặc URLSearchParams. */
 export const findMovies = (params) => request(`/api/movies?${new URLSearchParams(params)}`);
-
-// ---------- Khu quản trị ----------
-/** Trang đăng nhập quản trị dùng chung; đăng nhập xong quay lại trang đang mở. */
-export const adminLoginUrl = () =>
-  `${API_BASE_URL}/admin/login?next=${encodeURIComponent(window.location.href)}`;
-
-/** Tên quản trị viên đang đăng nhập, hoặc null nếu chưa. Mất kết nối thì ném ApiError. */
-export async function fetchAdminName() {
-  let res;
-  try {
-    res = await fetch(`${API_BASE_URL}/api/admin/session`, { credentials: "include" });
-  } catch {
-    throw new ApiError(0, "Chưa kết nối được máy chủ.");
-  }
-  return res.ok ? (await res.json()).username : null;
-}
