@@ -5,26 +5,42 @@
     <div class="card-body">
       <h2 class="card-title text-center mb-4">{{ _("Login to %(title)s", title=admin.title) }}</h2>
       <div class="mb-3">
-        <label class="form-label">{{ _("Username") }}</label>
+        <label class="form-label" for="login-username">{{ _("Username") }}</label>
         {% if error %}
-        <input name="username" type="text" class="form-control is-invalid" placeholder="{{ _('Enter username') }}"
+        <input id="login-username" name="username" type="text" class="form-control is-invalid" placeholder="{{ _('Enter username') }}"
           autocomplete="off">
         <div class="invalid-feedback">{{ vi_text(error) }}</div>
         {% else %}
-        <input name="username" type="text" class="form-control" placeholder="{{ _('Enter username') }}" autocomplete="off">
+        <input id="login-username" name="username" type="text" class="form-control" placeholder="{{ _('Enter username') }}" autocomplete="off">
         {% endif %}
       </div>
       <div class="mb-2">
-        <label class="form-label">
+        <label class="form-label" for="login-password">
           {{ _("Password") }}
         </label>
         <div class="input-group input-group-flat">
           {% if error %}
-          <input name="password" type="password" class="form-control is-invalid" placeholder="{{ _('Password') }}"
+          <input id="login-password" name="password" type="password" class="form-control is-invalid" placeholder="{{ _('Password') }}"
             autocomplete="off">
+          <button type="button" class="btn btn-icon" id="togglePassword"
+            title="Hiện mật khẩu" aria-label="Hiện mật khẩu" aria-pressed="false" style="min-width:44px;">
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/>
+              <circle cx="12" cy="12" r="3"/>
+            </svg>
+          </button>
           <div class="invalid-feedback">{{ vi_text(error) }}</div>
           {% else %}
-          <input name="password" type="password" class="form-control" placeholder="{{ _('Password') }}" autocomplete="off">
+          <input id="login-password" name="password" type="password" class="form-control" placeholder="{{ _('Password') }}" autocomplete="off">
+          <button type="button" class="btn btn-icon" id="togglePassword"
+            title="Hiện mật khẩu" aria-label="Hiện mật khẩu" aria-pressed="false" style="min-width:44px;">
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/>
+              <circle cx="12" cy="12" r="3"/>
+            </svg>
+          </button>
           {% endif %}
         </div>
       </div>
@@ -34,4 +50,19 @@
     </div>
   </form>
 </div>
+<script>
+  document.addEventListener("DOMContentLoaded", function () {
+    var btn = document.getElementById("togglePassword");
+    var input = document.getElementById("login-password");
+    if (!btn || !input) return;
+    btn.addEventListener("click", function () {
+      var showing = input.type === "text";
+      input.type = showing ? "password" : "text";
+      btn.setAttribute("aria-pressed", showing ? "false" : "true");
+      btn.setAttribute("aria-label", showing ? "Hiện mật khẩu" : "Ẩn mật khẩu");
+      btn.setAttribute("title", showing ? "Hiện mật khẩu" : "Ẩn mật khẩu");
+      input.focus();
+    });
+  });
+</script>
 {% endblock %}
